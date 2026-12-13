@@ -31,6 +31,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var renderer = try Renderer.init(window);
     defer renderer.deinit();
 
+    var music = @import("Music.zig"){};
+    if (!c.musicInit()) std.log.warn("Audio unavailable, continuing without music", .{});
+    defer c.musicShutdown();
+
     const debug = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
     var server: ?Server = if (std.mem.eql(u8, debug, "1")) try Server.init() else null;
     defer if (server) |*s| s.deinit();
@@ -51,7 +55,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
-        if (server) |*s| s.poll(&world, &paused, playing);
+        if (server) |*s| s.poll(&world, &paused, playing, &music);
+        defer c.musicVolume(music.gain());
         const now = c.glfwGetTime();
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;
@@ -76,7 +81,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const board = boardInput(window);
         const pointer = board.pointer;
         var add_budget = false;
-        const captured = c.panelFrame(board.header_bottom, &add_budget);
+        const captured = c.panelFrame(board.header_bottom, &add_budget, &music.volume, &music.muted);
         if (add_budget) world.addBudget();
         if (rejected_cost) |cost| {
             if (now >= notice_until or world.balance >= cost) rejected_cost = null;

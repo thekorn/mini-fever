@@ -57,7 +57,7 @@ bool titleFrame() {
     return start;
 }
 
-bool panelFrame(float headerBottom, bool *addBudget) {
+bool panelFrame(float headerBottom, bool *addBudget, int *volume, bool *muted) {
     beginFrame();
     const auto &io = ImGui::GetIO();
     ImGui::SetNextWindowPos({io.DisplaySize.x - 14, headerBottom + 8}, ImGuiCond_Always, {1, 0});
@@ -68,6 +68,10 @@ bool panelFrame(float headerBottom, bool *addBudget) {
         ImGui::TextColored(ImColor(114, 230, 198), "%.1f FPS", io.Framerate);
         ImGui::SameLine(108);
         *addBudget = ImGui::Button("Budget +1000");
+        ImGui::Separator();
+        ImGui::SetNextItemWidth(148);
+        ImGui::SliderInt("Volume", volume, 0, 100, "%d%%", ImGuiSliderFlags_NoInput);
+        ImGui::Checkbox("Mute music", muted);
     }
     ImGui::End();
     ImGui::Render();

@@ -58,6 +58,7 @@ in
     ]
     ++ lib.optionals (!headlessTests) [
       zcov
+      sdl3
       zls_0_17 # Zig language server
       vulkan-validation-layers # enabled automatically in Debug builds
       vulkan-tools # vulkaninfo
@@ -75,6 +76,7 @@ in
     LD_LIBRARY_PATH = lib.makeLibraryPath [
       pkgs.vulkan-loader
       pkgs.glfw
+      pkgs.sdl3
     ];
     # Add mesa's lavapipe (software Vulkan) next to the host's GPU drivers,
     # so GPU-less machines still get a device.

@@ -2,7 +2,7 @@
 
 ## Development setup
 
-The dev shell comes from [devenv](https://devenv.sh). It pins Zig 0.17.1 and provides the Vulkan loader, headers, validation layers and `vulkaninfo`, GLFW 3.4, `glslc` (shaderc) and `pkg-config`, so you don't need any of them installed system-wide.
+The dev shell comes from [devenv](https://devenv.sh). It pins Zig 0.17.1 and provides the Vulkan loader, headers, validation layers and `vulkaninfo`, GLFW 3.4, SDL3 for audio, `glslc` (shaderc) and `pkg-config`, so you don't need any of them installed system-wide.
 
 Install Nix and devenv once:
 
@@ -73,7 +73,8 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
 - Space pauses, R starts a new game, and Esc quits.
-- Click the arrow next to Developer to collapse or reopen the FPS counter. It keeps measuring frames while the game is paused.
+- Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
+- Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.
 
 The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
 
@@ -89,7 +90,15 @@ In the dev shell, run `MINI_FEVER_DEBUG=1 zig build run`. Copy the path printed 
 
 The client prints a snapshot first, then one JSON line per change. Each event names the field, its new value and the simulation time in seconds. Watch `waiting` as passengers arrive, `stops` and `trains` as you build, and `delivered`, `missed` and `balance` as trains run. Only the game’s responses go to standard output, so the log is ready for replaying through `jq`.
 
-Once the game has started, type one command per line and press Enter:
+The snapshot and change events include `volume` (an integer from 0 to 100) and `muted`. These commands work even on the title screen. Type one per line and press Enter:
+
+```json
+{"command":"mute"}
+{"command":"set_volume","value":35}
+{"command":"unmute"}
+```
+
+This restores playback at 35%. Once the game has started, you can also control the simulation:
 
 ```json
 {"command":"pause"}

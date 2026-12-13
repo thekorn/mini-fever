@@ -33,6 +33,7 @@ pub fn build(b: *std.Build) void {
     });
     exe_mod.linkSystemLibrary("glfw", .{});
     exe_mod.linkSystemLibrary("vulkan", .{});
+    exe_mod.linkSystemLibrary("sdl3", .{});
 
     const imgui = b.dependency("imgui", .{});
     exe_mod.addIncludePath(imgui.path(""));
@@ -49,6 +50,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe_mod.addCSourceFile(.{ .file = b.path("src/panel.cpp") });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/music.cpp") });
     exe_mod.addCSourceFile(.{ .file = b.path("src/title.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
