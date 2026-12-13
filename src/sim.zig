@@ -256,7 +256,8 @@ pub const World = struct {
         const random = generator.random();
         while (true) {
             var w: World = .{ .seed = seed, .terrain = .generate(random), .rng = .init(seed) };
-            if (w.placeStations(random)) return w;
+            // Try different starting points before discarding a region with a tight shoreline.
+            for (0..6) |_| if (w.placeStations(random)) return w;
         }
     }
 
@@ -276,8 +277,8 @@ pub const World = struct {
                 if (regional and p[0] > -100 and p[0] < 1380 and p[1] > -50 and p[1] < 780) continue;
                 // Leave the upper right clear for the developer panel at both camera presets.
                 if (regional) {
-                    if (p[0] > 1780 and p[1] < -380) continue;
-                } else if (p[0] + inset > 1020 and p[1] < 255) continue;
+                    if (p[0] > 1780 and p[1] < -160) continue;
+                } else if (p[0] + inset > 1020 and p[1] < 315) continue;
                 if (n > 0 and n < 4 and Route.octilinear(w.stations[order[n - 1]].pos, p).totalLength() > 400) continue;
                 var nearest = std.math.inf(f32);
                 for (order[0..n]) |i| {
@@ -639,9 +640,15 @@ test "a seed reproduces the region and changing it moves the district and outlyi
     const a = World.init(42);
     const replay = World.init(a.seed);
     const b = World.init(43);
-    try std.testing.expectEqual(a.terrain.shore.len, replay.terrain.shore.len);
-    for (a.terrain.shore.slice(), replay.terrain.shore.slice()) |p, q| try std.testing.expectEqual(p, q);
-    try std.testing.expect(a.terrain.shore.points[1][1] != b.terrain.shore.points[1][1]);
+    try std.testing.expectEqualSlices(bool, &a.terrain.water, &replay.terrain.water);
+    try std.testing.expect(!std.mem.eql(bool, &a.terrain.water, &b.terrain.water));
+    try std.testing.expectEqual(a.terrain.river_count, replay.terrain.river_count);
+    for (0..a.terrain.river_count) |i| {
+        const river = a.terrain.rivers[i].slice();
+        const same = replay.terrain.rivers[i].slice();
+        try std.testing.expectEqual(river.len, same.len);
+        for (river, same) |p, q| try std.testing.expectEqual(p, q);
+    }
     for (a.stations, replay.stations, b.stations) |first, same, other| {
         try std.testing.expectEqual(first.pos, same.pos);
         try std.testing.expect(length(first.pos - other.pos) > 0);
@@ -650,12 +657,27 @@ test "a seed reproduces the region and changing it moves the district and outlyi
 
 test "generated regions keep dry distinct stops and affordable passenger and freight openings" {
     try std.testing.expectEqual(Vec2{ 3840, 2160 }, world_size);
+    try std.testing.expectEqual(world_min + world_size, geography.position(geography.cols * geography.rows - 1));
+    var inland_lakes: usize = 0;
+    var between_coasts: usize = 0;
+    var no_rivers: usize = 0;
+    var many_rivers: usize = 0;
     for (0..1000) |seed| {
         errdefer std.debug.print("world seed {d}\n", .{seed});
         var w = World.init(seed);
-        const shore = w.terrain.shore.slice();
-        try std.testing.expectEqual(world_min[0], shore[0][0]);
-        try std.testing.expectEqual((world_min + world_size)[0], shore[shore.len - 1][0]);
+        const water = &w.terrain.water;
+        var west: usize = 0;
+        var east: usize = 0;
+        for (0..geography.rows) |y| {
+            west += @intFromBool(water[y * geography.cols]);
+            east += @intFromBool(water[(y + 1) * geography.cols - 1]);
+        }
+        const north = std.mem.countScalar(bool, water[0..geography.cols], true);
+        const south = std.mem.countScalar(bool, water[water.len - geography.cols ..], true);
+        if (west + east + north + south == 0 and std.mem.countScalar(bool, water, true) > 20) inland_lakes += 1;
+        if (west > 8 and east > 8 and north < 10 and south < 10) between_coasts += 1;
+        if (w.terrain.river_count == 0) no_rivers += 1;
+        if (w.terrain.river_count >= 5) many_rivers += 1;
         var counts = std.EnumArray(Shape, usize).initFill(0);
         for (w.stationSlice(), 0..) |st, i| {
             counts.getPtr(st.shape).* += 1;
@@ -681,6 +703,11 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
         try std.testing.expectEqual(1, w.train_count);
         try std.testing.expect(w.balance >= 300);
     }
+    // These layouts should recur in ordinary play, not just on a single lucky seed.
+    try std.testing.expect(inland_lakes >= 30);
+    try std.testing.expect(between_coasts > 0);
+    try std.testing.expect(no_rivers >= 50);
+    try std.testing.expect(many_rivers >= 100);
 }
 
 test "budget charges the bent leg and first train together, then only new track" {

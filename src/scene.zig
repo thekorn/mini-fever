@@ -2,6 +2,7 @@
 //! signage-style stations, and trains whose riders stay readable.
 const std = @import("std");
 const sim = @import("sim.zig");
+const terrain = @import("terrain.zig");
 const economy = @import("economy.zig");
 const font = @import("font.zig");
 const Vec2 = sim.Vec2;
@@ -347,27 +348,48 @@ pub const Scene = struct {
         s.drawBars(w, ui);
     }
 
-    fn drawLandscape(s: *Scene, w: *const sim.World) void {
-        const shore = w.terrain.shore.slice();
-        const edge = w.terrain.sea_edge;
+    // Join edge midpoints around each run of wet corners. Opposite corners form
+    // separate triangles, so a narrow land bridge stays open between two lakes.
+    fn drawWater(s: *Scene, land: *const terrain.Terrain) void {
         s.layer();
-        for (shore[0 .. shore.len - 1], shore[1..]) |a, b| {
-            s.triangle(a, b, .{ b[0], edge }, sea);
-            s.triangle(a, .{ b[0], edge }, .{ a[0], edge }, sea);
-        }
-        for (&w.terrain.rivers, [_]f32{ 16, 24, 19 }) |*river, width| s.polyline(river.slice(), width, sea);
-        s.polyline(shore, 2, coast);
-        for (w.terrain.islands, [_]f32{ 22, 65, 12, 45, 70, 27, 55 }) |isle, radius| {
-            var points: [8]Vec2 = undefined;
-            for (&points, 0..) |*p, k| {
-                const a = std.math.pi / 4.0 * (@as(f32, @floatFromInt(k)) + 0.5);
-                p.* = isle + Vec2{ @cos(a) * 1.4, @sin(a) } * splat(radius);
+        for (0..terrain.rows - 1) |y| {
+            for (0..terrain.cols - 1) |x| {
+                const i = y * terrain.cols + x;
+                const corners = [_]usize{ i, i + 1, i + terrain.cols + 1, i + terrain.cols };
+                const dry = for (corners, 0..) |corner, k| {
+                    if (!land.water[corner]) break k;
+                } else {
+                    s.rawBox(terrain.position(i) + splat(terrain.step / 2), .{ 1, 0 }, terrain.step / 2, terrain.step / 2, sea);
+                    continue;
+                };
+                var polygon_points: [5]Vec2 = undefined;
+                var n: usize = 0;
+                for (dry..dry + 4) |k| {
+                    const a = corners[k % 4];
+                    const b = corners[(k + 1) % 4];
+                    if (land.water[a] != land.water[b]) {
+                        polygon_points[n] = (terrain.position(a) + terrain.position(b)) * splat(0.5);
+                        n += 1;
+                    }
+                    if (land.water[b]) {
+                        polygon_points[n] = terrain.position(b);
+                        n += 1;
+                    } else if (n > 0) {
+                        s.polygon(polygon_points[0..n], sea);
+                        s.polyline(&.{ polygon_points[0], polygon_points[n - 1] }, 2, coast);
+                        n = 0;
+                    }
+                }
             }
-            s.polygon(&points, background);
         }
+        for (land.rivers[0..land.river_count], 0..) |*river, i| s.polyline(river.slice(), if (i < 2) 22 else 14, sea);
+    }
+
+    fn drawLandscape(s: *Scene, w: *const sim.World) void {
+        s.drawWater(&w.terrain);
 
         // Faint contour lines on the high ground.
-        for (w.terrain.hills) |hill| {
+        for (w.terrain.hills[0..w.terrain.hill_count]) |hill| {
             s.layer();
             for (0..7) |ring| {
                 var points: [49]Vec2 = undefined;
@@ -422,7 +444,7 @@ pub const Scene = struct {
             }
         }
         const overview = s.camera.zoom < 0.75;
-        s.text("Rill Sound", w.terrain.sound[0], w.terrain.sound[1], .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
+        if (w.terrain.sound) |sound| s.text("Rill Sound", sound[0], sound[1], .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
     }
 
     fn nearCorridor(stations: []const sim.Station, p: Vec2) bool {

@@ -54,7 +54,7 @@ mini-fever is a small transport game: an original take on Transport Fever's netw
 zig build run
 ```
 
-Each new game redraws the coast, rivers, hills, islands and stops. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
+Each new game generates a landscape from elevation. You might get an inland lake district, a peninsula or a chain of islands. Rivers can join on the way to a lake or the sea, and some regions have no rivers at all. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
 
 The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. Outlying towns start attracting passengers when you connect them. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
