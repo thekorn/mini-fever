@@ -45,27 +45,28 @@ Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so th
 
 ## Playing
 
-mini-fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer.
+mini-fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer. It is set in Rill Bay and drawn like a signal board after dark: a navy landscape, a glowing route, and signage-style stations.
 
 ```sh
 zig build run
 ```
 
-The map has two stations, a circle and a square. Passengers appear at each station as small shapes and want to travel to the station with that shape.
+The map has two stations: Pine End, a circle, and Millbank, a square. Passengers wait on the small board above each station, drawn as the shape of the station they want to reach.
 
-- Press the mouse on one station, drag to the other, and release to build a line. A train starts at the station you dragged from.
-- The train stops at each end, drops off riders bound for that station, picks up to six waiting passengers, and drives to the other end.
+- Press the mouse on one station, drag to the other, and release to open the T1 Timber line. A train starts at the station you dragged from.
+- The train stops at each end, drops off riders bound for that station, picks up to six waiting passengers, and drives to the other end. Its riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up.
 - Space pauses, R starts a new game, and Esc quits.
 
-The big number at the top left counts delivered passengers. The grey number under it counts passengers who gave up, because their station was full or their line was removed. A red halo grows around a station as it fills up. Passengers arrive faster as time goes on. The window title shows both counts too.
+The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what the train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
 
 `zig build test` runs the simulation tests, which need no GPU or display.
 
 ### Code layout
 
 - `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.
-- `src/scene.zig` turns the world into colored triangles.
-- `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA, one draw per frame).
+- `src/scene.zig` turns the world into colored triangles in the signal board style.
+- `src/font.zig` is the stroke font used for station names and the header and footer.
+- `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA, one draw per frame). Each shape gets its own depth, so translucent glows blend once.
 - `src/main.zig` opens the GLFW window and handles input.
 - `shaders/` holds the GLSL shaders, compiled to SPIR-V by `glslc` during `zig build`.

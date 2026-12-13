@@ -1,11 +1,12 @@
-//! Turns the world into flat colored triangles in the schematic style: thick octilinear lines,
-//! outlined station shapes, and small passenger shapes.
+//! Draws the world as a Rill Bay signal board: a quiet navy landscape, a luminous route,
+//! signage-style stations, and trains whose riders stay readable.
 const std = @import("std");
 const sim = @import("sim.zig");
+const font = @import("font.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
-pub const Vertex = extern struct { pos: [2]f32, color: [4]f32 };
+pub const Vertex = extern struct { pos: [3]f32, color: [4]f32 };
 pub const Color = [4]f32;
 
 fn rgb(hex: u24) Color {
@@ -17,17 +18,36 @@ fn rgb(hex: u24) Color {
     };
 }
 
-pub const background = rgb(0xF4F1EA);
-const ink = rgb(0x2B2B2B);
-const paper = rgb(0xFFFFFF);
-const line_color = rgb(0xE5483B);
-const preview_color = rgb(0xF2A79F);
-const crowded_color = Color{ 0.9, 0.28, 0.23, 0.18 };
-const faded = rgb(0xA8A196);
+fn fade(color: Color, a: f32) Color {
+    return .{ color[0], color[1], color[2], a };
+}
 
-const station_size = 22;
-const line_width = 10;
+// The Signal Board palette.
+pub const background = rgb(0x112235);
+const panel = rgb(0x0C1929);
+const casing = rgb(0x091828);
+const sea = rgb(0x1C4059);
+const coast = rgb(0x31566A);
+const contour = rgb(0x203447);
+const blocks = [2]Color{ rgb(0x1A2E42), rgb(0x203449) };
+const grid_dot = fade(rgb(0x45607A), 0.6);
+const rule = rgb(0x273849);
+const border = rgb(0x30455A);
+const white = rgb(0xEDF6FF);
+const muted = rgb(0x93ABC0);
+const water_text = rgb(0x82B3CB);
+const coral = rgb(0xFF7961);
+const coral_light = rgb(0xFFB4A6);
+const amber = rgb(0xFFC659);
+const mint = rgb(0x63DFB0);
+
+/// Station names, in the order the world creates its stations.
+const station_names = [_][]const u8{ "Pine End", "Millbank" };
+
+const station_size = 15;
 pub const pick_radius = 34;
+const top_bar = 56;
+const bottom_bar = 52;
 
 /// What the player is doing with the mouse, for drawing previews and highlights.
 pub const Ui = struct {
@@ -37,138 +57,384 @@ pub const Ui = struct {
     paused: bool,
 };
 
+const Align = enum { left, center, right };
+
+const TextStyle = struct {
+    size: f32,
+    color: Color = white,
+    bold: bool = false,
+    tracking: f32 = 0.6,
+    @"align": Align = .left,
+    /// Draws a background-colored outline first, so text reads over lines and blocks.
+    halo: bool = false,
+};
+
 pub const Scene = struct {
     vertices: []Vertex,
     len: usize = 0,
+    /// Depth of the current shape; each shape is drawn slightly closer than the last.
+    z: f32 = 1,
 
     pub fn items(s: *const Scene) []const Vertex {
         return s.vertices[0..s.len];
     }
 
+    /// Starts a new shape in front of everything drawn so far.
+    fn layer(s: *Scene) void {
+        s.z -= 1.0 / 400_000.0;
+    }
+
     fn triangle(s: *Scene, a: Vec2, b: Vec2, c: Vec2, color: Color) void {
         if (s.len + 3 > s.vertices.len) return;
         for ([_]Vec2{ a, b, c }) |p| {
-            s.vertices[s.len] = .{ .pos = p, .color = color };
+            s.vertices[s.len] = .{ .pos = .{ p[0], p[1], s.z }, .color = color };
             s.len += 1;
         }
     }
 
-    fn quad(s: *Scene, a: Vec2, b: Vec2, c: Vec2, d: Vec2, color: Color) void {
-        s.triangle(a, b, c, color);
-        s.triangle(a, c, d, color);
+    fn rawBox(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
+        const along = dir * splat(half_len);
+        const across = Vec2{ -dir[1], dir[0] } * splat(half_width);
+        s.triangle(center - along - across, center + along - across, center + along + across, color);
+        s.triangle(center - along - across, center + along + across, center - along + across, color);
     }
 
-    fn disc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
-        const n = 40;
+    fn rawDisc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
+        const n: usize = @intFromFloat(std.math.clamp(@ceil(radius * 1.2) + 6, 8, 64));
+        const step = std.math.tau / @as(f32, @floatFromInt(n));
         for (0..n) |i| {
-            const a0 = @as(f32, @floatFromInt(i)) / n * std.math.tau;
-            const a1 = @as(f32, @floatFromInt(i + 1)) / n * std.math.tau;
+            const a0 = @as(f32, @floatFromInt(i)) * step;
+            const a1 = a0 + step;
             s.triangle(center, center + Vec2{ @cos(a0), @sin(a0) } * splat(radius), center + Vec2{ @cos(a1), @sin(a1) } * splat(radius), color);
         }
     }
 
-    /// A rectangle centered on `center`, its long side along the unit vector `dir`.
-    fn box(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
-        const along = dir * splat(half_len);
-        const across = Vec2{ -dir[1], dir[0] } * splat(half_width);
-        s.quad(center - along - across, center + along - across, center + along + across, center - along + across, color);
-    }
-
-    /// A thick path with rounded ends and joints.
-    fn polyline(s: *Scene, points: []const Vec2, width: f32, color: Color) void {
+    /// A thick path; round joints and ends when `round` is set.
+    fn rawPolyline(s: *Scene, points: []const Vec2, width: f32, color: Color, round: bool) void {
         for (1..points.len) |i| {
             const a = points[i - 1];
             const b = points[i];
             const len = sim.length(b - a);
             if (len < 0.01) continue;
-            s.box((a + b) * splat(0.5), (b - a) / splat(len), len / 2, width / 2, color);
+            s.rawBox((a + b) * splat(0.5), (b - a) / splat(len), len / 2, width / 2, color);
         }
-        for (points) |p| s.disc(p, width / 2, color);
+        if (round) for (points) |p| s.rawDisc(p, width / 2, color);
+    }
+
+    fn polyline(s: *Scene, points: []const Vec2, width: f32, color: Color) void {
+        s.layer();
+        s.rawPolyline(points, width, color, true);
+    }
+
+    fn disc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
+        s.layer();
+        s.rawDisc(center, radius, color);
+    }
+
+    fn box(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
+        s.layer();
+        s.rawBox(center, dir, half_len, half_width, color);
+    }
+
+    /// A convex polygon, filled as a fan from its first point.
+    fn polygon(s: *Scene, points: []const Vec2, color: Color) void {
+        s.layer();
+        for (2..points.len) |i| s.triangle(points[0], points[i - 1], points[i], color);
+    }
+
+    /// A rounded rectangle centered on `center` with its long side along the unit vector `dir`.
+    fn roundRect(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, radius: f32, color: Color) void {
+        const r = @min(radius, @min(half_len, half_width));
+        const across = Vec2{ -dir[1], dir[0] };
+        const corners = [4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+        var points: [4 * 6]Vec2 = undefined;
+        for (corners, 0..) |corner, ci| {
+            const base = std.math.pi / 2.0 * @as(f32, @floatFromInt(ci));
+            const local = Vec2{ corner[0] * (half_len - r), corner[1] * (half_width - r) };
+            for (0..6) |k| {
+                const a = base + std.math.pi / 2.0 * @as(f32, @floatFromInt(k)) / 5;
+                const p = local + Vec2{ @cos(a), @sin(a) } * splat(r);
+                points[ci * 6 + k] = center + dir * splat(p[0]) + across * splat(p[1]);
+            }
+        }
+        s.polygon(&points, color);
     }
 
     fn shape(s: *Scene, kind: sim.Shape, center: Vec2, size: f32, color: Color) void {
         switch (kind) {
             .circle => s.disc(center, size, color),
-            .square => s.box(center, .{ 1, 0 }, size * 0.86, size * 0.86, color),
+            .square => s.roundRect(center, .{ 1, 0 }, size * 0.86, size * 0.86, size * 0.22, color),
             .triangle => {
                 const r = size * 1.25;
                 const dx = r * @sqrt(3.0) / 2;
                 const c = center + Vec2{ 0, r * 0.12 };
-                s.triangle(c + Vec2{ 0, -r }, c + Vec2{ dx, r / 2 }, c + Vec2{ -dx, r / 2 }, color);
+                s.polygon(&.{ c + Vec2{ 0, -r }, c + Vec2{ dx, r / 2 }, c + Vec2{ -dx, r / 2 } }, color);
             },
         }
     }
 
-    fn outlined(s: *Scene, kind: sim.Shape, center: Vec2, size: f32, stroke: f32) void {
-        s.shape(kind, center, size, ink);
-        // A triangle's inset along its edges is half its inset toward a corner.
-        const inset = if (kind == .triangle) stroke * 1.6 else stroke;
-        s.shape(kind, center, size - inset, paper);
+    fn textWidth(str: []const u8, style: TextStyle) f32 {
+        return font.measure(str, style.tracking) * style.size / font.cap_height;
     }
 
-    /// Draws `value` in a 3x5 pixel font with its top-left corner at `origin`.
-    fn number(s: *Scene, value: u32, origin: Vec2, pixel: f32, color: Color) void {
-        const glyphs = [10][5]u3{
-            .{ 7, 5, 5, 5, 7 }, .{ 2, 6, 2, 2, 7 }, .{ 7, 1, 7, 4, 7 }, .{ 7, 1, 7, 1, 7 }, .{ 5, 5, 7, 1, 1 },
-            .{ 7, 4, 7, 1, 7 }, .{ 7, 4, 7, 5, 7 }, .{ 7, 1, 1, 1, 1 }, .{ 7, 5, 7, 5, 7 }, .{ 7, 5, 7, 1, 7 },
+    /// Draws `text` in capitals with its cap line at `top`; `x` is the left, center, or right edge.
+    fn text(s: *Scene, str: []const u8, x: f32, top: f32, style: TextStyle) void {
+        if (style.halo) {
+            var under = style;
+            under.halo = false;
+            under.color = background;
+            s.strokeText(str, x, top, under, 2.4);
+        }
+        s.strokeText(str, x, top, style, 1);
+    }
+
+    fn strokeText(s: *Scene, str: []const u8, x: f32, top: f32, style: TextStyle, widen: f32) void {
+        s.layer();
+        const scale = style.size / font.cap_height;
+        const width = style.size * (if (style.bold) @as(f32, 0.19) else 0.13) * widen;
+        var pen = switch (style.@"align") {
+            .left => x,
+            .center => x - textWidth(str, style) / 2,
+            .right => x - textWidth(str, style),
         };
-        var buf: [10]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable;
-        for (text, 0..) |ch, i| {
-            const glyph = glyphs[ch - '0'];
-            for (glyph, 0..) |row, y| for (0..3) |x| {
-                if (row & (@as(u3, 4) >> @intCast(x)) == 0) continue;
-                const p = origin + Vec2{ @floatFromInt(i * 4 + x), @floatFromInt(y) } * splat(pixel);
-                s.box(p + splat(pixel / 2), .{ 1, 0 }, pixel / 2, pixel / 2, color);
-            };
+        for (str) |ch| {
+            const g = font.glyph(ch);
+            for (0..g.count) |k| {
+                var points: [font.max_points]Vec2 = undefined;
+                for (g.strokes[k][0..g.lens[k]], 0..) |p, i| points[i] = Vec2{ pen, top } + Vec2{ p[0], p[1] } * splat(scale);
+                s.rawPolyline(points[0..g.lens[k]], width, style.color, true);
+            }
+            pen += (font.advance(ch) + style.tracking) * scale;
         }
     }
 
     pub fn drawWorld(s: *Scene, w: *const sim.World, ui: Ui) void {
         s.len = 0;
-        if (w.line) |line| s.polyline(line.route.slice(), line_width, line_color);
+        s.z = 1;
+        s.drawLandscape(w);
+
+        if (w.line) |line| {
+            // The route glows: wide faint coral, a navy casing, then the bright core.
+            const route = line.route.slice();
+            s.polyline(route, 46, fade(coral, 0.05));
+            s.polyline(route, 30, fade(coral, 0.08));
+            s.polyline(route, 19, background);
+            s.polyline(route, 10, coral);
+            s.polyline(route, 2.5, fade(coral_light, 0.8));
+        }
 
         if (ui.drag_from) |from| {
             const a = w.stations[from].pos;
             const target = if (ui.hover) |h| (if (h != from) w.stations[h].pos else ui.cursor) else ui.cursor;
             const preview = sim.Route.octilinear(a, target);
-            s.polyline(preview.slice(), line_width, if (w.line == null) preview_color else faded);
+            s.polyline(preview.slice(), 10, if (w.line == null) fade(coral, 0.55) else fade(muted, 0.35));
         }
 
-        for (w.stations[0..w.station_count], 0..) |*st, i| {
-            // A red halo grows as the station fills up.
-            const fill = @as(f32, @floatFromInt(st.waiting.len)) / sim.station_capacity;
-            if (fill > 0.5) s.disc(st.pos, station_size + 30 * (fill - 0.5) * 2, crowded_color);
+        for (w.stations[0..w.station_count], 0..) |*st, i| s.drawStation(w, st, i, ui);
+        if (w.line != null) s.drawTrain(w);
+        s.drawBars(w, ui);
+    }
 
-            const highlighted = ui.drag_from == i or (ui.hover == i and (ui.drag_from == null or w.line == null));
-            s.outlined(st.shape, st.pos, if (highlighted) station_size + 4 else station_size, 5);
-            for (st.waiting.slice(), 0..) |dest, n| {
-                const col: f32 = @floatFromInt(n % 6);
-                const row: f32 = @floatFromInt(n / 6);
-                s.shape(dest, st.pos + Vec2{ 34 + col * 17, -30 - row * 17 }, 6, ink);
+    fn drawLandscape(s: *Scene, w: *const sim.World) void {
+        // Rill Sound fills the bottom right; its coast and the rivers keep to 45 degree turns.
+        const shore = [_]Vec2{ .{ 1280, 430 }, .{ 1180, 530 }, .{ 1060, 530 }, .{ 980, 610 }, .{ 900, 610 }, .{ 840, 670 }, .{ 840, 730 } };
+        s.layer();
+        for (1..shore.len) |i| s.triangle(.{ 1290, 730 }, shore[i - 1], shore[i], sea);
+        s.polyline(&.{ .{ 620, -20 }, .{ 620, 110 }, .{ 700, 190 }, .{ 700, 330 }, .{ 640, 390 }, .{ 640, 470 }, .{ 760, 590 }, .{ 940, 590 } }, 24, sea);
+        s.polyline(&.{ .{ -20, 200 }, .{ 170, 200 }, .{ 250, 280 }, .{ 420, 280 }, .{ 500, 360 }, .{ 665, 360 } }, 9, sea);
+        s.polyline(&shore, 2, coast);
+        for ([_][3]f32{ .{ 1180, 640, 22 }, .{ 1250, 606, 12 }, .{ 1030, 652, 9 } }) |isle| {
+            var points: [8]Vec2 = undefined;
+            for (&points, 0..) |*p, k| {
+                const a = std.math.pi / 4.0 * (@as(f32, @floatFromInt(k)) + 0.5);
+                p.* = Vec2{ isle[0], isle[1] } + Vec2{ @cos(a) * 1.4, @sin(a) } * splat(isle[2]);
+            }
+            s.polygon(&points, background);
+        }
+
+        // Faint contour lines on the high ground.
+        for ([_]Vec2{ .{ 1250, 110 }, .{ 30, 360 } }) |hill| {
+            s.layer();
+            for (0..7) |ring| {
+                var points: [49]Vec2 = undefined;
+                for (&points, 0..) |*p, j| {
+                    const a = @as(f32, @floatFromInt(j)) / 48 * std.math.tau;
+                    const r = (16 + @as(f32, @floatFromInt(ring)) * 13) * (1 + 0.13 * @sin(a * 3 + hill[0]) + 0.06 * @cos(a * 5));
+                    p.* = hill + Vec2{ @cos(a) * r * 1.5, @sin(a) * r };
+                }
+                s.rawPolyline(&points, 1.3, contour, false);
             }
         }
 
-        if (w.trainPose()) |pose| {
-            s.box(pose.pos, pose.dir, 26, 14, ink);
-            const across = Vec2{ -pose.dir[1], pose.dir[0] };
-            for (w.train.riders.slice(), 0..) |dest, n| {
-                const along: f32 = @as(f32, @floatFromInt(n % 3)) - 1;
-                const side: f32 = if (n < 3) -0.5 else 0.5;
-                s.shape(dest, pose.pos + pose.dir * splat(along * 15) + across * splat(side * 13), 4.5, paper);
+        // Low town blocks around each station, kept clear of the corridor between them.
+        var rng = std.Random.DefaultPrng.init(83);
+        const random = rng.random();
+        const corridor = sim.Route.octilinear(w.stations[0].pos, w.stations[1].pos);
+        for (w.stations[0..w.station_count], 0..) |st, i| {
+            const dir: Vec2 = if (i % 2 == 1) .{ std.math.sqrt1_2, std.math.sqrt1_2 } else .{ 1, 0 };
+            const across = Vec2{ -dir[1], dir[0] };
+            s.layer();
+            var gx: f32 = -5;
+            while (gx <= 5) : (gx += 1) {
+                var gy: f32 = -5;
+                while (gy <= 5) : (gy += 1) {
+                    const keep = random.float(f32) > 0.4;
+                    const size = Vec2{ 9 + random.float(f32) * 6, 6 + random.float(f32) * 5 };
+                    const shade = blocks[@intFromBool(random.float(f32) > 0.7)];
+                    if (!keep or @sqrt(gx * gx + gy * gy) > 5.2) continue;
+                    const p = st.pos + dir * splat(gx * 19) + across * splat(gy * 16);
+                    const d = p - st.pos;
+                    // Keep the station, its name below, and its platform board above legible.
+                    const under_label = @abs(d[0]) < 90 and d[1] > 0 and d[1] < 50;
+                    const under_board = @abs(d[0]) < 70 and d[1] < 0 and d[1] > -70;
+                    if (sim.length(d) < 40 or under_label or under_board or corridor.distanceTo(p) < 24) continue;
+                    s.rawBox(p, dir, size[0] / 2, size[1] / 2, shade);
+                }
             }
         }
 
-        // Score: delivered passengers, and below it in grey the passengers who gave up.
-        s.disc(.{ 46, 52 }, 9, ink);
-        s.number(w.delivered, .{ 68, 34 }, 7, ink);
-        if (w.missed > 0) {
-            s.disc(.{ 46, 90 }, 6, faded);
-            s.number(w.missed, .{ 68, 82 }, 3.5, faded);
+        // The dot grid of the signal board.
+        s.layer();
+        var x: f32 = 12;
+        while (x < sim.world_size[0]) : (x += 24) {
+            var y: f32 = top_bar + 10;
+            while (y < sim.world_size[1] - bottom_bar) : (y += 24) s.rawDisc(.{ x, y }, 1.1, grid_dot);
         }
-        if (ui.paused) {
-            s.box(.{ sim.world_size[0] - 58, 52 }, .{ 0, 1 }, 14, 4, ink);
-            s.box(.{ sim.world_size[0] - 42, 52 }, .{ 0, 1 }, 14, 4, ink);
+        s.text("Rill Sound", 1160, 566, .{ .size = 9, .color = water_text, .tracking = 3.2, .@"align" = .center, .bold = true });
+    }
+
+    fn drawStation(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize, ui: Ui) void {
+        const r: f32 = station_size;
+        // Before the line exists, rings pulse outward to invite the first drag.
+        if (w.line == null and ui.drag_from == null) {
+            const phase = @mod(w.elapsed * 0.6 + @as(f32, @floatFromInt(i)) * 0.5, 1);
+            s.layer();
+            var ring: [41]Vec2 = undefined;
+            for (&ring, 0..) |*p, k| {
+                const a = @as(f32, @floatFromInt(k)) / 40 * std.math.tau;
+                p.* = st.pos + Vec2{ @cos(a), @sin(a) } * splat(r + 8 + phase * 22);
+            }
+            s.rawPolyline(&ring, 2, fade(white, 0.4 * (1 - phase)), true);
         }
+
+        const fill = @as(f32, @floatFromInt(st.waiting.len)) / sim.station_capacity;
+        if (fill > 0.5) s.disc(st.pos, r + 6 + 34 * (fill - 0.5), fade(coral, 0.16));
+        const highlighted = ui.drag_from == i or (ui.hover == i and (ui.drag_from == null or w.line == null));
+        if (highlighted) {
+            s.disc(st.pos, r + 17, fade(white, 0.08));
+            s.disc(st.pos, r + 10, fade(white, 0.12));
+        }
+
+        s.shape(st.shape, st.pos, r + 3.5, casing);
+        s.shape(st.shape, st.pos, r, white);
+        s.shape(st.shape, st.pos, r * 0.58, casing);
+        switch (st.shape) {
+            .square => s.roundRect(st.pos, .{ 1, 0 }, r * 0.3, r * 0.3, 1.5, coral),
+            else => s.shape(st.shape, st.pos, r * 0.24, white),
+        }
+
+        const name = if (i < station_names.len) station_names[i] else "";
+        const label: TextStyle = .{ .size = 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
+        s.text(name, st.pos[0], st.pos[1] + r + 14, label);
+        if (w.line != null) {
+            // A line chip after the name, like the T1 sign on the platform.
+            const chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
+            const chip_y = st.pos[1] + r + 21;
+            s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, coral);
+            s.text("T1", chip_x, chip_y - 4.5, .{ .size = 9, .color = background, .bold = true, .@"align" = .center });
+        }
+
+        // Waiting passengers stand on a platform board above the station.
+        const n = st.waiting.len;
+        if (n == 0) return;
+        const cols = @min(n, 6);
+        const rows = (n + 5) / 6;
+        const half_len = 7 + @as(f32, @floatFromInt(cols)) * 7.5;
+        const half_height = 3.5 + @as(f32, @floatFromInt(rows)) * 7.5;
+        const center = st.pos - Vec2{ 0, r + 16 + half_height };
+        const edge = if (n >= sim.station_capacity - 1) coral else if (n >= 8) amber else border;
+        s.roundRect(center, .{ 1, 0 }, half_len + 1.5, half_height + 1.5, 7, edge);
+        s.roundRect(center, .{ 1, 0 }, half_len, half_height, 6, panel);
+        for (st.waiting.slice(), 0..) |dest, k| {
+            const col: f32 = @floatFromInt(k % 6);
+            const row: f32 = @floatFromInt(k / 6);
+            const first = center - Vec2{ half_len - 14.5, half_height - 11 };
+            s.shape(dest, first + Vec2{ col * 15, row * 15 }, 5, white);
+        }
+    }
+
+    fn drawTrain(s: *Scene, w: *const sim.World) void {
+        const pose = w.trainPose() orelse return;
+        const t = w.train;
+        // A stopped train faces the way it leaves next; a moving one faces where it goes.
+        const forward = if (t.moving) t.end == 1 else t.end == 0;
+        const front = if (forward) pose.dir else -pose.dir;
+        const across = Vec2{ -front[1], front[0] };
+
+        s.roundRect(pose.pos, front, 42, 24, 16, fade(white, 0.06));
+        s.roundRect(pose.pos, front, 34.5, 16.5, 8, casing);
+        s.roundRect(pose.pos, front, 32, 14, 6.5, white);
+        s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, coral);
+        s.box(pose.pos + front * splat(23.5), front, 1.8, 9, casing);
+        // Riders sit in two rows of three behind the cab, in the shape of where they are going.
+        for (t.riders.slice(), 0..) |dest, k| {
+            const along = -16 + @as(f32, @floatFromInt(k % 3)) * 12;
+            const side: f32 = if (k < 3) -4.6 else 4.6;
+            s.shape(dest, pose.pos + front * splat(along) + across * splat(side), 4, background);
+        }
+    }
+
+    fn drawBars(s: *Scene, w: *const sim.World, ui: Ui) void {
+        const width = sim.world_size[0];
+        const height = sim.world_size[1];
+        var buf: [96]u8 = undefined;
+
+        // Header: brand, service clock, and the score.
+        s.box(.{ width / 2, top_bar / 2 }, .{ 1, 0 }, width / 2 + 40, top_bar / 2, panel);
+        s.box(.{ width / 2, top_bar }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
+        const mark = Vec2{ 22, 16 };
+        s.polyline(&.{ mark + Vec2{ 2, 6 }, mark + Vec2{ 12, 6 }, mark + Vec2{ 24, 18 } }, 4, coral);
+        s.polyline(&.{ mark + Vec2{ 2, 18 }, mark + Vec2{ 12, 18 }, mark + Vec2{ 24, 6 } }, 4, coral);
+        s.disc(mark + Vec2{ 13, 12 }, 6.5, white);
+        s.disc(mark + Vec2{ 13, 12 }, 3.5, panel);
+        s.text("Rill Bay", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
+        s.text("Signal board", 60 + textWidth("Rill Bay", .{ .size = 15, .tracking = 0.4 }) + 16, 25, .{ .size = 8, .color = muted, .tracking = 1.6 });
+
+        const minutes: u32 = (17 * 60 + 42 + @as(u32, @intFromFloat(w.elapsed * 1.8))) % (24 * 60);
+        const clock = std.mem.print(&buf, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 }) catch unreachable;
+        s.disc(.{ 902, 28 }, 4.5, if (ui.paused) amber else mint);
+        const clock_style: TextStyle = .{ .size = 12, .bold = true, .tracking = 0.8 };
+        s.text(clock, 914, 22, clock_style);
+        if (ui.paused) s.text("Paused", 914 + textWidth(clock, clock_style) + 12, 23, .{ .size = 10, .color = amber, .bold = true, .tracking = 1.2 });
+
+        const delivered = std.mem.print(&buf, "{d}", .{w.delivered}) catch unreachable;
+        s.text("Delivered", 1130, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
+        s.text(delivered, 1130, 24, .{ .size = 19, .bold = true, .tracking = 1, .@"align" = .right });
+        const missed = std.mem.print(&buf, "{d}", .{w.missed}) catch unreachable;
+        s.text("Gave up", 1250, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
+        s.text(missed, 1250, 24, .{ .size = 19, .bold = true, .tracking = 1, .color = if (w.missed > 0) amber else muted, .@"align" = .right });
+
+        // Footer: the service, what it is doing, and the controls.
+        const y = height - bottom_bar;
+        s.box(.{ width / 2, height - bottom_bar / 2 }, .{ 1, 0 }, width / 2 + 40, bottom_bar / 2, panel);
+        s.box(.{ width / 2, y }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
+        const mid = y + bottom_bar / 2;
+        const built = w.line != null;
+        s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) coral else border);
+        s.text("T1", 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
+        s.text("Timber", 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
+
+        const status: []const u8 = if (ui.drag_from) |from| blk: {
+            if (built) break :blk "One line for now * remove it first";
+            const other = station_names[1 - @min(from, 1)];
+            break :blk std.mem.print(&buf, "Release on {s} to open the line", .{other}) catch unreachable;
+        } else if (w.line) |line| blk: {
+            const t = w.train;
+            const stop = station_names[@min(line.ends[t.end], 1)];
+            const verb = if (t.moving) "To" else "Boarding at";
+            break :blk std.mem.print(&buf, "{s} {s} * {d}/{d} aboard", .{ verb, stop, t.riders.len, sim.train_capacity }) catch unreachable;
+        } else "Drag from Pine End to Millbank to open the line";
+        s.text(status, 160, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
+        s.text("Space pause * R restart * Right-click removes line", width - 28, mid - 4, .{ .size = 8, .color = muted, .tracking = 1, .@"align" = .right });
     }
 };

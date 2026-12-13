@@ -4,9 +4,10 @@ const std = @import("std");
 const c = @import("c");
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
-const Renderer = @import("vk.zig").Renderer;
+const vk = @import("vk.zig");
+const Renderer = vk.Renderer;
 
-var vertex_storage: [1 << 17]scene.Vertex = undefined;
+var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
 
 pub fn main() !void {
     if (c.glfwInit() != c.GLFW_TRUE) return error.GlfwInitFailed;
@@ -68,7 +69,7 @@ pub fn main() !void {
         if (shown_score == null or !std.mem.eql(u32, &shown_score.?, &score)) {
             shown_score = score;
             var title: [128]u8 = undefined;
-            const text = std.fmt.bufPrint(title[0 .. title.len - 1], "mini-fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
+            const text = std.mem.print(title[0 .. title.len - 1], "mini-fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
             title[text.len] = 0;
             c.glfwSetWindowTitle(window, &title);
         }

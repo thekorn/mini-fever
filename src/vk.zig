@@ -8,8 +8,18 @@ const Vertex = @import("scene.zig").Vertex;
 const log = std.log.scoped(.vk);
 
 const frames_in_flight = 2;
-const max_vertices = 1 << 17;
+pub const max_vertices = 1 << 18;
 const max_images = 8;
+/// Each shape is drawn at its own depth and the depth test rejects equal depths, so a
+/// translucent shape whose triangles overlap still blends only once.
+const depth_format = c.VK_FORMAT_D32_SFLOAT;
+
+/// An offscreen image the renderer draws into each frame.
+const Attachment = struct {
+    image: c.VkImage = null,
+    memory: c.VkDeviceMemory = null,
+    view: c.VkImageView = null,
+};
 
 const vert_spv align(4) = @embedFile("flat.vert.spv").*;
 const frag_spv align(4) = @embedFile("flat.frag.spv").*;
@@ -46,9 +56,8 @@ pub const Renderer = struct {
     images: [max_images]c.VkImage = @splat(null),
     views: [max_images]c.VkImageView = @splat(null),
     render_finished: [max_images]c.VkSemaphore = @splat(null),
-    msaa_image: c.VkImage = null,
-    msaa_memory: c.VkDeviceMemory = null,
-    msaa_view: c.VkImageView = null,
+    msaa: Attachment = .{},
+    depth: Attachment = .{},
 
     layout: c.VkPipelineLayout = null,
     pipeline: c.VkPipeline = null,
@@ -265,39 +274,53 @@ pub const Renderer = struct {
         r.image_count = max_images;
         try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &r.image_count, &r.images));
         for (0..r.image_count) |i| {
-            r.views[i] = try r.createView(r.images[i]);
+            r.views[i] = try r.createView(r.images[i], r.format, c.VK_IMAGE_ASPECT_COLOR_BIT);
             try check(c.vkCreateSemaphore(r.device, &.{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, null, &r.render_finished[i]));
         }
 
         // The multisampled image is drawn into, then resolved into the swapchain image.
+        r.msaa = try r.createAttachment(r.format, c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, c.VK_IMAGE_ASPECT_COLOR_BIT);
+        r.depth = try r.createAttachment(depth_format, c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, c.VK_IMAGE_ASPECT_DEPTH_BIT);
+    }
+
+    fn createAttachment(r: *Renderer, format: c.VkFormat, usage: c.VkImageUsageFlags, aspect: c.VkImageAspectFlags) !Attachment {
+        var a: Attachment = .{};
+        errdefer r.destroyAttachment(a);
         try check(c.vkCreateImage(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = c.VK_IMAGE_TYPE_2D,
-            .format = r.format,
+            .format = format,
             .extent = .{ .width = r.extent.width, .height = r.extent.height, .depth = 1 },
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = r.samples,
             .tiling = c.VK_IMAGE_TILING_OPTIMAL,
-            .usage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+            .usage = usage | c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
             .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-        }, null, &r.msaa_image));
+        }, null, &a.image));
         var requirements: c.VkMemoryRequirements = undefined;
-        c.vkGetImageMemoryRequirements(r.device, r.msaa_image, &requirements);
-        r.msaa_memory = try r.allocate(requirements, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        try check(c.vkBindImageMemory(r.device, r.msaa_image, r.msaa_memory, 0));
-        r.msaa_view = try r.createView(r.msaa_image);
+        c.vkGetImageMemoryRequirements(r.device, a.image, &requirements);
+        a.memory = try r.allocate(requirements, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        try check(c.vkBindImageMemory(r.device, a.image, a.memory, 0));
+        a.view = try r.createView(a.image, format, aspect);
+        return a;
     }
 
-    fn createView(r: *Renderer, image: c.VkImage) !c.VkImageView {
+    fn destroyAttachment(r: *Renderer, a: Attachment) void {
+        c.vkDestroyImageView(r.device, a.view, null);
+        c.vkDestroyImage(r.device, a.image, null);
+        c.vkFreeMemory(r.device, a.memory, null);
+    }
+
+    fn createView(r: *Renderer, image: c.VkImage, format: c.VkFormat, aspect: c.VkImageAspectFlags) !c.VkImageView {
         var view: c.VkImageView = null;
         try check(c.vkCreateImageView(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
             .image = image,
             .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
-            .format = r.format,
-            .subresourceRange = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 },
+            .format = format,
+            .subresourceRange = .{ .aspectMask = aspect, .levelCount = 1, .layerCount = 1 },
         }, null, &view));
         return view;
     }
@@ -308,9 +331,10 @@ pub const Renderer = struct {
             c.vkDestroySemaphore(r.device, r.render_finished[i], null);
         }
         r.image_count = 0;
-        c.vkDestroyImageView(r.device, r.msaa_view, null);
-        c.vkDestroyImage(r.device, r.msaa_image, null);
-        c.vkFreeMemory(r.device, r.msaa_memory, null);
+        r.destroyAttachment(r.msaa);
+        r.destroyAttachment(r.depth);
+        r.msaa = .{};
+        r.depth = .{};
     }
 
     fn recreateSwapchain(r: *Renderer) !void {
@@ -365,7 +389,7 @@ pub const Renderer = struct {
         };
         const binding: c.VkVertexInputBindingDescription = .{ .stride = @sizeOf(Vertex), .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX };
         const attributes = [_]c.VkVertexInputAttributeDescription{
-            .{ .location = 0, .format = c.VK_FORMAT_R32G32_SFLOAT, .offset = @offsetOf(Vertex, "pos") },
+            .{ .location = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "pos") },
             .{ .location = 1, .format = c.VK_FORMAT_R32G32B32A32_SFLOAT, .offset = @offsetOf(Vertex, "color") },
         };
         const blend: c.VkPipelineColorBlendAttachmentState = .{
@@ -383,6 +407,7 @@ pub const Renderer = struct {
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
             .pColorAttachmentFormats = &r.format,
+            .depthAttachmentFormat = depth_format,
         };
         try check(c.vkCreateGraphicsPipelines(r.device, null, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -414,6 +439,12 @@ pub const Renderer = struct {
             .pMultisampleState = &.{
                 .sType = c.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                 .rasterizationSamples = r.samples,
+            },
+            .pDepthStencilState = &.{
+                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                .depthTestEnable = c.VK_TRUE,
+                .depthWriteEnable = c.VK_TRUE,
+                .depthCompareOp = c.VK_COMPARE_OP_LESS,
             },
             .pColorBlendState = &.{
                 .sType = c.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
@@ -494,9 +525,14 @@ pub const Renderer = struct {
 
         const color_stage = c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         const color_write = c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        const depth_stage = c.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | c.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        const depth_write = c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        var depth_barrier = barrier(r.depth.image, depth_stage, depth_write, depth_stage, depth_write | c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        depth_barrier.subresourceRange.aspectMask = c.VK_IMAGE_ASPECT_DEPTH_BIT;
         const to_attachment = [_]c.VkImageMemoryBarrier2{
-            barrier(r.msaa_image, color_stage, color_write, color_stage, color_write, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            barrier(r.msaa.image, color_stage, color_write, color_stage, color_write, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
             barrier(r.images[image_index], color_stage, 0, color_stage, color_write, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            depth_barrier,
         };
         c.vkCmdPipelineBarrier2(cmd, &.{
             .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
@@ -507,7 +543,7 @@ pub const Renderer = struct {
         const msaa = r.samples != c.VK_SAMPLE_COUNT_1_BIT;
         const attachment: c.VkRenderingAttachmentInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = if (msaa) r.msaa_view else r.views[image_index],
+            .imageView = if (msaa) r.msaa.view else r.views[image_index],
             .imageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .resolveMode = if (msaa) c.VK_RESOLVE_MODE_AVERAGE_BIT else c.VK_RESOLVE_MODE_NONE,
             .resolveImageView = if (msaa) r.views[image_index] else null,
@@ -516,12 +552,21 @@ pub const Renderer = struct {
             .storeOp = if (msaa) c.VK_ATTACHMENT_STORE_OP_DONT_CARE else c.VK_ATTACHMENT_STORE_OP_STORE,
             .clearValue = .{ .color = .{ .float32 = clear } },
         };
+        const depth_attachment: c.VkRenderingAttachmentInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = r.depth.view,
+            .imageLayout = c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = c.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .clearValue = .{ .depthStencil = .{ .depth = 1, .stencil = 0 } },
+        };
         c.vkCmdBeginRendering(cmd, &.{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea = .{ .extent = r.extent },
             .layerCount = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments = &attachment,
+            .pDepthAttachment = &depth_attachment,
         });
         const w: f32 = @floatFromInt(r.extent.width);
         const h: f32 = @floatFromInt(r.extent.height);
