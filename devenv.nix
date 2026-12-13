@@ -12,7 +12,7 @@ in
   inherit (common) packages env;
 
   scripts.coverage = lib.mkIf (!ci) {
-    exec = "zig-cov test --include=src/ --format=html --output=coverage.html";
+    exec = "zig-cov test --include=src/";
   };
 
   enterShell = common.shellHook;
