@@ -1,6 +1,5 @@
 const std = @import("std");
-const light = @import("light.zig");
-const Light = light.Light;
+const Light = @import("Light.zig");
 
 test "the first arrival lights a town and a crate counts as four arrivals" {
     var town: Light = .{};
@@ -34,11 +33,11 @@ test "only lit towns count toward total levels" {
         .{ .shape = .mine, .light = .{ .points = 1 } },
         .{ .shape = .factory, .light = .{ .points = 1 } },
     };
-    try std.testing.expectEqual(0, light.totalLevels(&stops));
+    try std.testing.expectEqual(0, Light.totalLevels(&stops));
     stops[0].light.arrive();
-    try std.testing.expectEqual(1, light.totalLevels(&stops));
+    try std.testing.expectEqual(1, Light.totalLevels(&stops));
     stops[1].light.points = 90;
-    try std.testing.expectEqual(4, light.totalLevels(&stops));
+    try std.testing.expectEqual(4, Light.totalLevels(&stops));
 }
 
 test "level demand rises by about six riders per minute up to the old limit" {

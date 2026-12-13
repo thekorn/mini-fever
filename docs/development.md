@@ -66,7 +66,7 @@ Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so th
 ## Code layout
 
 - `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.
-- `src/terrain.zig` generates the landscape shared by station placement and drawing. Use `World.init(seed)` to reproduce a map in tests.
+- `src/Terrain.zig` generates the landscape shared by station placement and drawing. Use `World.init(seed)` to reproduce a map in tests.
 - `src/scene.zig` turns the world into colored triangles in the signal board style.
 - `src/title.zig` draws the animated title screen. `src/ui.zig` fits the design to the window and handles buttons.
 - `src/font.zig` is the stroke font used for station names and the header and footer.

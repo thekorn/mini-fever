@@ -1,8 +1,7 @@
 const std = @import("std");
-const economy = @import("economy.zig");
-const Economy = economy.Economy;
-const capacity = economy.capacity;
-const mine_seconds = economy.mine_seconds;
+const Economy = @import("Economy.zig");
+const capacity = Economy.capacity;
+const mine_seconds = Economy.mine_seconds;
 
 test "production waits for both inputs and resumes when a crate ships" {
     var e: Economy = .{};

@@ -29,11 +29,14 @@ pub const Cost = struct {
 };
 
 /// Retire a train without selling the track. Its riders are lost as on disconnect.
+/// Retiring the last train takes the line out of passenger reach until a train is bought,
+/// so riders waiting at a workplace to change onto it give up as if it were removed.
 pub fn retire(w: *sim.World, s: *sim.Service, index: usize) bool {
     if (index >= s.train_count) return false;
     w.missed += @intCast(s.trains[index].riders.len);
     const trains = s.trains[0..s.train_count];
     std.mem.copyForwards(sim.Train, trains[index .. trains.len - 1], trains[index + 1 ..]);
     s.train_count -= 1;
+    if (s.train_count == 0) w.dropStrandedTransfers();
     return true;
 }

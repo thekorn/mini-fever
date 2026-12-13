@@ -47,6 +47,23 @@ test "title buttons keep the press on its original control across resizes" {
     }
 }
 
+test "the title fits the frame budget at extreme aspect ratios" {
+    // A 3840x36 window shows 76,800 design units across, and its viaduct alone once passed
+    // the shared budget: Debug panicked and WebAssembly stopped at 524,286 vertices.
+    const ui = @import("ui.zig");
+    const title = @import("title.zig");
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
+    defer std.testing.allocator.free(vertices);
+    for ([_]Vec2{ .{ 3840, 36 }, .{ 7680, 1 }, .{ 1, 7680 } }) |window| {
+        var controls = ui.Ui{};
+        var drawing = Scene{ .vertices = vertices };
+        const size = controls.begin(&drawing, window, title.design, .{ 0, 0 }, .none);
+        try std.testing.expect(!title.draw(&drawing, &controls, size, 1));
+        try std.testing.expectEqual(0, drawing.len % 3);
+        try std.testing.expect(drawing.len <= board.vertex_count_max - board.vertex_count_max / 8);
+    }
+}
+
 test "map picking excludes the bars and the far board edge" {
     try std.testing.expect(overMap(.{ 0, 56 }));
     try std.testing.expect(overMap(.{ 1279, 667 }));
@@ -122,8 +139,8 @@ test "a busy freight line fits the frame and draws later layers in front" {
 
     const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
     defer std.testing.allocator.free(vertices);
-    const drawing = @import("frame.zig");
-    var input = drawing.Frame{
+    const Frame = @import("Frame.zig");
+    var input = Frame{
         .world = &world,
         .camera = .{},
         .ui = .{
@@ -135,7 +152,7 @@ test "a busy freight line fits the frame and draws later layers in front" {
         },
         .vertices = vertices,
     };
-    const frame = vertices[0..drawing.draw(&input)];
+    const frame = vertices[0..Frame.draw(&input)];
     try std.testing.expectEqual(view.background, input.background);
     try std.testing.expect(frame.len > 0 and frame.len + 3 <= vertices.len);
     try std.testing.expectEqual(0, frame.len % 3);
@@ -262,4 +279,21 @@ test "full trains, queues and payments fit at fit zoom and beside every station"
         camera.update(0, map_center, 0, .{ 0, 0 });
         try expectFrameFits(vertices, &world, hover_ui, camera);
     }
+}
+
+test "the service clock and station pulse keep their precision in long games" {
+    // The clock opens at 17:42 and wraps after midnight.
+    try std.testing.expectEqual(17 * 60 + 42, view.clockMinutes(0));
+    try std.testing.expectEqual(18 * 60, view.clockMinutes(10));
+    try std.testing.expectEqual(5 * 60 + 42, view.clockMinutes(400));
+    // 25000001.5 clock minutes in: an f32 cannot hold this time to the second, and its
+    // integer conversion overflowed u32 for long games. 25000001 % 1440 = 161, so 20:23.
+    try std.testing.expectEqual(20 * 60 + 23, view.clockMinutes(25_000_001.5 / 1.8));
+    try std.testing.expect(view.clockMinutes(1e10) < 24 * 60);
+    // 1e8 seconds in, f32 time moves in steps of 8 seconds; half a second must still turn
+    // the pulse by 0.3, and the next station stays half a cycle ahead.
+    const long: f64 = 1e8;
+    try std.testing.expectApproxEqAbs(@as(f32, 0), view.pulsePhase(long, 0), 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.3), view.pulsePhase(long + 0.5, 0), 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.8), view.pulsePhase(long + 0.5, 1), 1e-6);
 }

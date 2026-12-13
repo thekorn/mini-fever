@@ -146,18 +146,26 @@ pub const Renderer = struct {
     queue_family: u32 = 0,
     samples: c.VkSampleCountFlagBits = c.VK_SAMPLE_COUNT_1_BIT,
 
+    /// The device can view an sRGB swapchain image as UNORM (VK_KHR_swapchain_mutable_format).
+    mutable_format: bool = false,
+
     swapchain: c.VkSwapchainKHR = null,
-    /// The pipelines are built for this format, so a rebuild keeps it while the surface
-    /// still offers it.
+    /// A rebuild keeps this format while the surface still offers it.
     surface_format: c.VkSurfaceFormatKHR = .{
         .format = c.VK_FORMAT_UNDEFINED,
         .colorSpace = c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
     },
+    /// The format the swapchain views, the multisampled image and the pipelines use. Colors
+    /// are authored and blended as sRGB-encoded values, so an sRGB swapchain is drawn
+    /// through a UNORM view: an sRGB attachment would encode them a second time.
+    draw_format: c.VkFormat = c.VK_FORMAT_UNDEFINED,
     extent: c.VkExtent2D = .{ .width = 0, .height = 0 },
     image_count: u32 = 0,
     images: [max_images]c.VkImage = @splat(null),
     views: [max_images]c.VkImageView = @splat(null),
     render_finished: [max_images]c.VkSemaphore = @splat(null),
+    /// Only needed when the swapchain cannot expose a UNORM view directly.
+    resolved: Attachment = .{},
     msaa: Attachment = .{},
     depth: Attachment = .{},
 
@@ -200,7 +208,7 @@ pub const Renderer = struct {
         return .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
-            .pColorAttachmentFormats = &r.surface_format.format,
+            .pColorAttachmentFormats = &r.draw_format,
             .depthAttachmentFormat = depth_format,
         };
     }
@@ -329,10 +337,34 @@ pub const Renderer = struct {
         return null;
     }
 
+    fn hasDeviceExtension(r: *const Renderer, name: []const u8) !bool {
+        // Mesa's software driver lists 185 device extensions; leave room for larger drivers.
+        var props: [512]c.VkExtensionProperties = undefined;
+        var count: u32 = props.len;
+        const result = c.vkEnumerateDeviceExtensionProperties(r.physical, null, &count, &props);
+        count = try checkEnumeration(result, count, props.len, "device extensions");
+        for (props[0..count]) |p| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&p.extensionName, 0), name)) return true;
+        }
+        return false;
+    }
+
     fn createDevice(r: *Renderer) !void {
         const priority: f32 = 1;
-        var exts: [2][*c]const u8 = .{ "VK_KHR_swapchain", "VK_KHR_portability_subset" };
-        const ext_count: u32 = if (builtin.target.os.tag == .macos) 2 else 1;
+        var exts: [3][*c]const u8 = .{ "VK_KHR_swapchain", undefined, undefined };
+        var ext_count: u32 = 1;
+        if (builtin.target.os.tag == .macos) {
+            exts[ext_count] = "VK_KHR_portability_subset";
+            ext_count += 1;
+        }
+        // Its other requirements, maintenance2 and image_format_list, are core in 1.3.
+        const mutable_format = "VK_KHR_swapchain_mutable_format";
+        const mutable_format_supported = try r.hasDeviceExtension(mutable_format);
+        if (mutable_format_supported) {
+            exts[ext_count] = mutable_format;
+            ext_count += 1;
+        }
+        assert(ext_count <= exts.len);
         var features13: c.VkPhysicalDeviceVulkan13Features = .{
             .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
             .dynamicRendering = c.VK_TRUE,
@@ -353,6 +385,7 @@ pub const Renderer = struct {
             .ppEnabledExtensionNames = &exts,
         }, null, &device));
         r.device = device;
+        r.mutable_format = mutable_format_supported;
         c.vkGetDeviceQueue(r.device, r.queue_family, 0, &r.queue);
     }
 
@@ -361,10 +394,21 @@ pub const Renderer = struct {
         assert(r.image_count == 0);
         assert(r.msaa.image == null);
         assert(r.depth.image == null);
+        assert(r.resolved.image == null);
         var caps: c.VkSurfaceCapabilitiesKHR = undefined;
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r.physical, r.surface, &caps));
         const chosen = try r.chooseSurfaceFormat();
+        const draw_format = unormEquivalent(chosen.format) orelse chosen.format;
+        const mutable = draw_format != chosen.format and r.mutable_format;
+        const copy = draw_format != chosen.format and !r.mutable_format;
+        if (copy and caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) {
+            return error.NoUnormPresentationPath;
+        }
+        if (chosen.format != r.surface_format.format) {
+            log.info("swapchain format {d}, drawn as {d}", .{ chosen.format, draw_format });
+        }
         r.surface_format = chosen;
+        r.draw_format = draw_format;
         r.extent = r.chooseExtent(caps);
 
         if (caps.minImageCount > max_images) return error.TooManySwapchainImages;
@@ -380,16 +424,28 @@ pub const Renderer = struct {
         // Creation retires the old swapchain even when it fails, but the old one still has
         // to be destroyed, so it stays in r.swapchain until its replacement exists.
         const old = r.swapchain;
+        // A view in another format needs the swapchain to list both formats.
+        const view_formats = [2]c.VkFormat{ chosen.format, draw_format };
+        const format_list: c.VkImageFormatListCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+            .viewFormatCount = view_formats.len,
+            .pViewFormats = &view_formats,
+        };
         var swapchain: c.VkSwapchainKHR = null;
         try check(c.vkCreateSwapchainKHR(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .pNext = if (mutable) &format_list else null,
+            .flags = if (mutable) c.VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR else 0,
             .surface = r.surface,
             .minImageCount = image_count,
             .imageFormat = chosen.format,
             .imageColorSpace = chosen.colorSpace,
             .imageExtent = r.extent,
             .imageArrayLayers = 1,
-            .imageUsage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .imageUsage = if (copy)
+                c.VK_IMAGE_USAGE_TRANSFER_DST_BIT
+            else
+                c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             .imageSharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
             .preTransform = caps.currentTransform,
             .compositeAlpha = composite,
@@ -400,23 +456,33 @@ pub const Renderer = struct {
         if (old != null) c.vkDestroySwapchainKHR(r.device, old, null);
         r.swapchain = swapchain;
 
+        if (copy) {
+            r.resolved = try r.createAttachment(
+                draw_format,
+                c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                c.VK_IMAGE_ASPECT_COLOR_BIT,
+                c.VK_SAMPLE_COUNT_1_BIT,
+            );
+        }
         try r.createSwapchainImages();
-        // The multisampled image is drawn into, then resolved into the swapchain image.
+        const transient = c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
         r.msaa = try r.createAttachment(
-            r.surface_format.format,
-            c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            r.draw_format,
+            c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | transient,
             c.VK_IMAGE_ASPECT_COLOR_BIT,
+            r.samples,
         );
         r.depth = try r.createAttachment(
             depth_format,
-            c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | transient,
             c.VK_IMAGE_ASPECT_DEPTH_BIT,
+            r.samples,
         );
     }
 
     /// Keeps the current format while the surface offers it, so a rebuild replaces the
-    /// pipelines only when it must. Colors are authored in sRGB and blended as-is, so a
-    /// UNORM target shows them unchanged.
+    /// pipelines only when it must. Otherwise prefers a format that shows the authored colors
+    /// unchanged: UNORM, then sRGB drawn through a UNORM view.
     fn chooseSurfaceFormat(r: *const Renderer) !c.VkSurfaceFormatKHR {
         // MoltenVK lists every format in every color space, 60 on an M-series Mac.
         var formats: [128]c.VkSurfaceFormatKHR = undefined;
@@ -438,7 +504,22 @@ pub const Renderer = struct {
             if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM) return f;
             if (f.format == c.VK_FORMAT_R8G8B8A8_UNORM) return f;
         }
+        for (formats[0..count]) |f| {
+            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
+            if (unormEquivalent(f.format) != null) return f;
+        }
         return formats[0];
+    }
+
+    /// Returns the UNORM format with the same layout as an sRGB swapchain format, or null for
+    /// a format that stores values unchanged.
+    fn unormEquivalent(format: c.VkFormat) ?c.VkFormat {
+        return switch (format) {
+            c.VK_FORMAT_B8G8R8A8_SRGB => c.VK_FORMAT_B8G8R8A8_UNORM,
+            c.VK_FORMAT_R8G8B8A8_SRGB => c.VK_FORMAT_R8G8B8A8_UNORM,
+            c.VK_FORMAT_A8B8G8R8_SRGB_PACK32 => c.VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+            else => null,
+        };
     }
 
     /// Surfaces that leave the size to the swapchain get the framebuffer size, within limits.
@@ -462,9 +543,11 @@ pub const Renderer = struct {
         // ones would leave indices without a view or semaphore.
         if (count > max_images) return error.TooManySwapchainImages;
         try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &count, &r.images));
-        const format = r.surface_format.format;
+        const format = r.draw_format;
         for (0..count) |i| {
-            r.views[i] = try r.createView(r.images[i], format, c.VK_IMAGE_ASPECT_COLOR_BIT);
+            if (r.resolved.image == null) {
+                r.views[i] = try r.createView(r.images[i], format, c.VK_IMAGE_ASPECT_COLOR_BIT);
+            }
             r.render_finished[i] = try createSemaphore(r.device);
         }
         r.image_count = count;
@@ -475,6 +558,7 @@ pub const Renderer = struct {
         format: c.VkFormat,
         usage: c.VkImageUsageFlags,
         aspect: c.VkImageAspectFlags,
+        samples: c.VkSampleCountFlagBits,
     ) !Attachment {
         var a: Attachment = .{};
         errdefer r.destroyAttachment(&a);
@@ -486,9 +570,9 @@ pub const Renderer = struct {
             .extent = .{ .width = r.extent.width, .height = r.extent.height, .depth = 1 },
             .mipLevels = 1,
             .arrayLayers = 1,
-            .samples = r.samples,
+            .samples = samples,
             .tiling = c.VK_IMAGE_TILING_OPTIMAL,
-            .usage = usage | c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+            .usage = usage,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
             .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
         }, null, &image));
@@ -536,6 +620,7 @@ pub const Renderer = struct {
             image.* = null; // Owned by the swapchain.
         }
         r.image_count = 0;
+        r.destroyAttachment(&r.resolved);
         r.destroyAttachment(&r.msaa);
         r.destroyAttachment(&r.depth);
     }
@@ -544,21 +629,18 @@ pub const Renderer = struct {
     /// must not draw again.
     fn recreateSwapchain(r: *Renderer) !void {
         try check(c.vkDeviceWaitIdle(r.device));
-        const previous = r.surface_format.format;
+        const previous = r.draw_format;
         r.destroySwapchainResources();
         try r.createSwapchain();
-        if (r.surface_format.format != previous) try r.changeFormat(previous);
+        if (r.draw_format != previous) try r.changeFormat(previous);
         r.resized = false;
     }
 
     /// The pipelines bake in the color attachment format, so a new format replaces them.
     /// Runs on an idle device.
     fn changeFormat(r: *Renderer, previous: c.VkFormat) !void {
-        assert(r.surface_format.format != previous);
-        log.info("swapchain format changed from {d} to {d}", .{
-            previous,
-            r.surface_format.format,
-        });
+        assert(r.draw_format != previous);
+        log.info("drawing format changed from {d} to {d}", .{ previous, r.draw_format });
         try r.createPipeline();
         if (!r.panel_ready) return; // ensurePanel builds it for the current format.
         panel.setRendering(r, r.renderingInfo()) catch |err| {
@@ -772,13 +854,18 @@ pub const Renderer = struct {
         if (r.panel_ready) c.guiVulkanRenderDrawData(cmd);
         c.vkCmdEndRendering(cmd);
 
+        const copy = r.resolved.image != null;
+        if (copy) r.copyToSwapchain(cmd, image_index);
         const to_present = barrier(
             r.images[image_index],
-            color_stage,
-            color_write,
+            if (copy) copy_stage else color_stage,
+            if (copy) c.VK_ACCESS_2_TRANSFER_WRITE_BIT else color_write,
             c.VK_PIPELINE_STAGE_2_NONE,
             0,
-            c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            if (copy)
+                c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+            else
+                c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         );
         c.vkCmdPipelineBarrier2(cmd, &.{
@@ -791,6 +878,49 @@ pub const Renderer = struct {
 
     const color_stage = c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     const color_write = c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    const copy_stage = c.VK_PIPELINE_STAGE_2_COPY_BIT;
+
+    /// A copy preserves the encoded bytes. A blit would convert them to sRGB again.
+    fn copyToSwapchain(r: *const Renderer, cmd: c.VkCommandBuffer, image_index: u32) void {
+        const src = r.resolved.image;
+        const dst = r.images[image_index];
+        const read = c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        const write = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        const barriers = [_]c.VkImageMemoryBarrier2{
+            barrier(
+                src,
+                color_stage,
+                color_write,
+                copy_stage,
+                c.VK_ACCESS_2_TRANSFER_READ_BIT,
+                c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                read,
+            ),
+            barrier(
+                dst,
+                copy_stage,
+                0,
+                copy_stage,
+                c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                c.VK_IMAGE_LAYOUT_UNDEFINED,
+                write,
+            ),
+        };
+        c.vkCmdPipelineBarrier2(cmd, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = barriers.len,
+            .pImageMemoryBarriers = &barriers,
+        });
+        const layer: c.VkImageSubresourceLayers = .{
+            .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+            .layerCount = 1,
+        };
+        c.vkCmdCopyImage(cmd, src, read, dst, write, 1, &.{
+            .srcSubresource = layer,
+            .dstSubresource = layer,
+            .extent = .{ .width = r.extent.width, .height = r.extent.height, .depth = 1 },
+        });
+    }
 
     /// Moves the color, swapchain and depth images into their attachment layouts.
     fn recordToAttachment(r: *const Renderer, cmd: c.VkCommandBuffer, image_index: u32) void {
@@ -819,8 +949,8 @@ pub const Renderer = struct {
                 c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             ),
             barrier(
-                r.images[image_index],
-                color_stage,
+                r.resolved.image orelse r.images[image_index],
+                if (r.resolved.image != null) copy_stage else color_stage,
                 0,
                 color_stage,
                 color_write,
@@ -843,12 +973,13 @@ pub const Renderer = struct {
         clear: [4]f32,
     ) void {
         const msaa = r.samples != c.VK_SAMPLE_COUNT_1_BIT;
+        const target = r.resolved.view orelse r.views[image_index];
         const attachment: c.VkRenderingAttachmentInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = if (msaa) r.msaa.view else r.views[image_index],
+            .imageView = if (msaa) r.msaa.view else target,
             .imageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .resolveMode = if (msaa) c.VK_RESOLVE_MODE_AVERAGE_BIT else c.VK_RESOLVE_MODE_NONE,
-            .resolveImageView = if (msaa) r.views[image_index] else null,
+            .resolveImageView = if (msaa) target else null,
             .resolveImageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = if (msaa)
@@ -917,7 +1048,10 @@ pub const Renderer = struct {
     }
 
     fn submit(r: *Renderer, f: *const Frame, image_index: u32) !void {
-        const wait_stage: c.VkPipelineStageFlags = c.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        const wait_stage: c.VkPipelineStageFlags = if (r.resolved.image != null)
+            c.VK_PIPELINE_STAGE_TRANSFER_BIT
+        else
+            c.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         try check(c.vkQueueSubmit(r.queue, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .waitSemaphoreCount = 1,

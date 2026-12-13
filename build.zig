@@ -121,5 +121,33 @@ pub fn build(b: *std.Build) void {
         sim_tests.root_module.fuzz = true;
         sim_tests.root_module.addObjectFile(.{ .cwd_relative = runtime });
     }
-    b.step("test", "Run simulation tests").dependOn(&b.addRunArtifact(sim_tests).step);
+    const test_step = b.step("test", "Run simulation tests");
+    test_step.dependOn(&b.addRunArtifact(sim_tests).step);
+    if (!coverage) {
+        // Like the pinned Zig runner, src/test_runner.zig must fail a run that logs an error,
+        // and pass one that only logs a warning, which TEST_FILTER selects here.
+        const runner_check = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/test_runner_check.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+            .test_runner = .{
+                .path = b.path("src/test_runner.zig"),
+                .mode = .simple,
+            },
+        });
+        const run_error_log = b.addRunArtifact(runner_check);
+        run_error_log.removeEnvironmentVariable("TEST_FILTER");
+        run_error_log.expectStdErrMatch("[default] (err): runner check: error-level log");
+        run_error_log.expectStdErrMatch("\"logs an error but returns success\" - Logged errors");
+        run_error_log.expectExitCode(1);
+        test_step.dependOn(&run_error_log.step);
+
+        const run_warning_log = b.addRunArtifact(runner_check);
+        run_warning_log.setEnvironmentVariable("TEST_FILTER", "logs a warning");
+        run_warning_log.expectStdErrMatch("[default] (warn): runner check: warning-level log");
+        run_warning_log.expectExitCode(0);
+        test_step.dependOn(&run_warning_log.step);
+    }
 }

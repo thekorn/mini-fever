@@ -6,7 +6,9 @@ Mini Fever draws on Transport Fever's networks and Mini Metro's schematic style.
 
 Each new game generates a landscape from elevation. You might get an inland lake district, a peninsula or a chain of islands. Rivers can join on the way to a lake or the sea, and some regions have no rivers at all. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
 
-The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and reach nine more towns with two lines. A town sends passengers once a line serves it, and only toward town shapes the lines reach. Passengers wait on the small board above each city and get off at the next city matching their shape.
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and reach nine more towns with two lines. A town sends passengers only while a line with a train serves it. Riders choose a shape they can reach by train, wait on the small board above their city and get off at the next city matching their shape.
+
+When you retire the last train on a line, riders stop planning trips over that track. If a destination becomes unreachable, riders on the other train give up at the next stop. Those waiting to transfer at a mine or factory give up immediately. Riders waiting in town keep their places until service resumes or new arrivals push them out.
 
 ## Freight and income
 
@@ -32,7 +34,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Hold Shift and drag from a station at either end of the selected line to a station it doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims. With both lines open, a move must keep exactly one shared station.
 - Press T to add a train to the selected line, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
-- Press Shift+T to retire the selected line's newest train. Its running cost stops, its riders give up, and the track stays. There is no refund. A line with no trains keeps its track, and T buys a train for it again.
+- Press Shift+T to retire the selected line's newest train. Its running cost stops and its riders give up. There is no refund. You can still extend or move the track after retiring the last train. Press T to restore service.
 - Right-click a line to remove it, or press Backspace to remove the selected one. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
 - Press F to switch the selected line between waiting for freight and ready only. The footer shows the current setting.
 - Space pauses, R starts a new game, and Esc quits.
@@ -43,6 +45,6 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 
 Each passenger who arrives gives the town one point of light, and each crate of goods gives four. A lit town glows amber, and the glow widens at 30, 90, 200 and 400 points, which are levels 2 to 5. A town sends more passengers with each level, from about 18 a minute at level 1 to 41 at level 5.
 
-As a station fills up, its board turns amber and then coral, and a coral halo grows around it. A passenger turned away at a full board takes one point of light back, and a town that no line serves loses a point every five seconds.
+As a station fills up, its board turns amber and then coral, and a coral halo grows around it. A passenger turned away at a full board takes one point of light back, and a town that no train serves loses a point every five seconds.
 
 The header adds up the levels of every lit town. Beside it, in amber, it counts passengers who gave up because their station was full or their line was removed. The footer says what each train is doing and how many riders it carries. The window title counts delivered passengers and those who gave up.

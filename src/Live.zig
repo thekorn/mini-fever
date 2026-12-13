@@ -1,12 +1,12 @@
 const std = @import("std");
 const c = std.c;
-const frame = @import("frame.zig");
+const Frame = @import("Frame.zig");
 const Live = @This();
 
 dir: []const u8,
 generation: usize = 0,
 handle: ?*anyopaque = null,
-draw: *const @TypeOf(frame.draw) = frame.draw,
+draw: *const @TypeOf(Frame.draw) = Frame.draw,
 
 pub fn close(self: *Live) void {
     if (self.handle) |handle| _ = c.dlclose(handle);

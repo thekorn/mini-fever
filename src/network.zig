@@ -1,13 +1,34 @@
 //! Two selectable lines. When both are open, exactly one station serves both.
+//! Track decides what the player can build and edit; only a line with a train carries
+//! passengers, so a line whose trains were all retired is track alone until one is bought.
 const std = @import("std");
 const sim = @import("sim.zig");
 const transfer = @import("transfer.zig");
 
 pub const labels = [sim.max_services][]const u8{ "T1", "T2" };
 
+/// Whether the service's track stops at `station`, with or without trains.
 pub fn serves(w: *const sim.World, service: usize, station: usize) bool {
     const line = &(w.services[service].line orelse return false);
     return line.has(station);
+}
+
+/// The service's line while at least one train runs on it, for passenger routing.
+pub fn carrier(w: *const sim.World, service: usize) ?*const sim.Line {
+    const s = &w.services[service];
+    if (s.train_count == 0) return null;
+    // Removing a line removes its trains.
+    std.debug.assert(s.line != null);
+    return &s.line.?;
+}
+
+/// Whether a running train calls at `station`, so its town sends riders and stays lit.
+pub fn boards(w: *const sim.World, station: usize) bool {
+    for (0..sim.max_services) |service| {
+        const line = carrier(w, service) orelse continue;
+        if (line.has(station)) return true;
+    }
+    return false;
 }
 
 pub fn interchange(w: *const sim.World) ?usize {
@@ -63,14 +84,16 @@ pub fn keepsInterchange(
     return true;
 }
 
-/// Both lines form one connected component. A local rider never requests
-/// their own town's shape, even when another town shares it.
+/// Running lines form one connected component, since two lines share exactly one station.
+/// A line without trains adds nothing. A local rider never requests their own town's
+/// shape, even when another town shares it.
 pub fn reach(w: *const sim.World, station: usize) std.EnumSet(sim.Shape) {
-    if (!serves(w, 0, station) and !serves(w, 1, station)) return .empty;
+    if (!boards(w, station)) return .empty;
     var shapes: std.EnumSet(sim.Shape) = .empty;
     const stations = w.stations[0..w.station_count];
-    for (&w.services) |*service| {
-        if (service.line) |*line| shapes.setUnion(transfer.cities(stations, line));
+    for (0..sim.max_services) |service| {
+        const line = carrier(w, service) orelse continue;
+        shapes.setUnion(transfer.cities(stations, line));
     }
     shapes.remove(w.stations[station].shape);
     return shapes;

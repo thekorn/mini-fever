@@ -2,14 +2,13 @@
 const board = @import("board.zig");
 const scene = @import("scene.zig");
 const sim = @import("sim.zig");
+const Frame = @This();
 
-pub const Frame = struct {
-    world: *const sim.World,
-    camera: board.Camera,
-    ui: board.Ui,
-    vertices: []board.Vertex,
-    background: board.Color = undefined,
-};
+world: *const sim.World,
+camera: board.Camera,
+ui: board.Ui,
+vertices: []board.Vertex,
+background: board.Color = undefined,
 
 pub fn draw(frame: *Frame) callconv(.c) usize {
     var drawing = scene.Scene{ .vertices = frame.vertices };
@@ -19,5 +18,5 @@ pub fn draw(frame: *Frame) callconv(.c) usize {
 }
 
 comptime {
-    if (@import("root") == @This()) @export(&draw, .{ .name = "drawScene" });
+    if (@import("root") == Frame) @export(&draw, .{ .name = "drawScene" });
 }

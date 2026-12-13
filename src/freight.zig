@@ -1,4 +1,4 @@
-const economy = @import("economy.zig");
+const Economy = @import("Economy.zig");
 
 pub const Policy = enum {
     wait,
@@ -22,14 +22,14 @@ pub const Policy = enum {
     /// for ore already on the way before waiting for another miner to finish.
     pub fn shouldWait(
         policy: Policy,
-        e: *const economy.Economy,
-        load: economy.Load,
+        e: *const Economy,
+        load: Economy.Load,
         incoming: usize,
     ) bool {
         if (policy == .ready_only) return false;
         return switch (load) {
             .miner, .maker => false,
-            .ore => e.ore == 0 and e.miners > 0 and e.factory_ore + incoming < economy.capacity,
+            .ore => e.ore == 0 and e.miners > 0 and e.factory_ore + incoming < Economy.capacity,
             .goods => e.goods == 0 and e.making(),
         };
     }

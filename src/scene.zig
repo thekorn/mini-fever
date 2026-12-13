@@ -3,11 +3,11 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const sim = @import("sim.zig");
-const terrain = @import("terrain.zig");
-const towns = @import("town.zig");
-const economy = @import("economy.zig");
+const Terrain = @import("Terrain.zig");
+const Town = @import("Town.zig");
+const Economy = @import("Economy.zig");
 const font = @import("font.zig");
-const lighting = @import("light.zig");
+const Light = @import("Light.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
@@ -151,6 +151,32 @@ comptime {
     const full = queueBoardHalfSize(sim.station_capacity);
     assert(station_size + 16 + 2 * full[1] + 1.5 <= station_reach[1]);
     assert(full[0] + 1.5 < amount_offset_x);
+}
+
+const day_minutes = 24 * 60;
+const clock_opening_minutes = 17 * 60 + 42;
+comptime {
+    assert(clock_opening_minutes < day_minutes);
+}
+
+/// Minutes past midnight on the service clock, which opens at 17:42 and runs 1.8 minutes a
+/// second. The wrap happens in f64 so the clock keeps whole-minute precision in long games.
+pub fn clockMinutes(elapsed: f64) u32 {
+    assert(std.math.isFinite(elapsed));
+    assert(elapsed >= 0);
+    const run_minutes: u32 = @intFromFloat(@mod(@floor(elapsed * 1.8), day_minutes));
+    assert(run_minutes < day_minutes);
+    return (clock_opening_minutes + run_minutes) % day_minutes;
+}
+
+/// Phase in [0, 1) of the pulse around station `i`. The wrap happens in f64, before the
+/// narrowing, so the pulse keeps animating smoothly however long the game runs.
+pub fn pulsePhase(elapsed: f64, i: usize) f32 {
+    assert(std.math.isFinite(elapsed));
+    assert(elapsed >= 0);
+    const phase: f32 = @floatCast(@mod(elapsed * 0.6 + @as(f64, @floatFromInt(i)) * 0.5, 1));
+    // Rounding to f32 can carry a phase just below one up to exactly one.
+    return if (phase < 1) phase else 0;
 }
 
 /// Riders sit in rows of this many behind the cab, one row on each side of the train.
@@ -503,8 +529,11 @@ pub const Scene = struct {
             const y = @min(p[1] + offset, board_size[1] - bottom_bar - 20);
             var next_y = y;
             for (st.transactions) |transaction| {
-                const age = w.elapsed - transaction.time;
-                if (transaction.amount == 0 or age >= 1.2) break;
+                // Subtract the absolute f64 timestamps first; only the short age narrows.
+                const age_f64 = w.elapsed - transaction.time;
+                assert(age_f64 >= 0);
+                if (transaction.amount == 0 or age_f64 >= 1.2) break;
+                const age: f32 = @floatCast(age_f64);
                 var buffer: [figure_len_max + 1]u8 = undefined;
                 const spent = transaction.amount < 0;
                 const sign = if (spent) "-" else "+";
@@ -525,17 +554,17 @@ pub const Scene = struct {
 
     // Join edge midpoints around each run of wet corners. Opposite corners form
     // separate triangles, so a narrow land bridge stays open between two lakes.
-    fn drawWater(s: *Scene, land: *const terrain.Terrain) void {
+    fn drawWater(s: *Scene, land: *const Terrain) void {
         s.layer();
-        for (0..terrain.rows - 1) |y| {
-            for (0..terrain.cols - 1) |x| {
-                const i = y * terrain.cols + x;
-                const corners = [_]usize{ i, i + 1, i + terrain.cols + 1, i + terrain.cols };
+        for (0..Terrain.rows - 1) |y| {
+            for (0..Terrain.cols - 1) |x| {
+                const i = y * Terrain.cols + x;
+                const corners = [_]usize{ i, i + 1, i + Terrain.cols + 1, i + Terrain.cols };
                 const dry = for (corners, 0..) |corner, k| {
                     if (!land.water[corner]) break k;
                 } else {
-                    const half_step = terrain.step / 2;
-                    const cell_center = terrain.position(i) + splat(half_step);
+                    const half_step = Terrain.step / 2;
+                    const cell_center = Terrain.position(i) + splat(half_step);
                     s.rawBox(cell_center, .{ 1, 0 }, half_step, half_step, sea);
                     continue;
                 };
@@ -545,12 +574,12 @@ pub const Scene = struct {
                     const a = corners[k % 4];
                     const b = corners[(k + 1) % 4];
                     if (land.water[a] != land.water[b]) {
-                        const shore = (terrain.position(a) + terrain.position(b)) * splat(0.5);
+                        const shore = (Terrain.position(a) + Terrain.position(b)) * splat(0.5);
                         polygon_points[n] = shore;
                         n += 1;
                     }
                     if (land.water[b]) {
-                        polygon_points[n] = terrain.position(b);
+                        polygon_points[n] = Terrain.position(b);
                         n += 1;
                     } else if (n > 0) {
                         s.polygon(polygon_points[0..n], sea);
@@ -588,7 +617,7 @@ pub const Scene = struct {
         // Low town blocks around each station, laid out with the world.
         std.debug.assert(w.town.station_count == w.station_count);
         for (0..w.station_count) |i| {
-            const dir = towns.direction(i);
+            const dir = Town.direction(i);
             s.layer();
             for (w.town.stationBlocks(i)) |block| {
                 const shade = blocks[@intFromBool(block.dark)];
@@ -672,7 +701,7 @@ pub const Scene = struct {
         const on_line = w.served(i);
         // Stations no line reaches yet pulse outward to invite a drag.
         if (!on_line and ui.drag_from == null) {
-            const phase = @mod(w.elapsed * 0.6 + @as(f32, @floatFromInt(i)) * 0.5, 1);
+            const phase = pulsePhase(w.elapsed, i);
             s.layer();
             var ring: [41]Vec2 = undefined;
             for (&ring, 0..) |*p, k| {
@@ -739,7 +768,7 @@ pub const Scene = struct {
     }
 
     /// The board above a mine or the factory: its recipe, its stock, and what it is doing.
-    fn drawWorkplaceBoard(s: *Scene, industry: economy.Economy, pos: Vec2, mine: bool) void {
+    fn drawWorkplaceBoard(s: *Scene, industry: Economy, pos: Vec2, mine: bool) void {
         const top = Vec2{ pos[0], pos[1] - 106 };
         const color = if (mine) amber else mint;
         const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
@@ -760,7 +789,7 @@ pub const Scene = struct {
             print(&buffer, "Mined {d}  /  Stock {d}/{d}", .{
                 industry.mined,
                 industry.ore,
-                economy.capacity,
+                Economy.capacity,
             })
         else
             print(&buffer, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{
@@ -768,7 +797,7 @@ pub const Scene = struct {
                 industry.factory_ore,
                 industry.made,
                 industry.goods,
-                economy.capacity,
+                Economy.capacity,
             });
         s.text(stock, top[0], top[1] + 19, .{ .size = 9, .@"align" = .center });
         if (active) {
@@ -783,7 +812,7 @@ pub const Scene = struct {
     /// The running job on a workplace board, with a bar and the seconds it has left.
     fn drawWorkplaceProgress(
         s: *Scene,
-        industry: economy.Economy,
+        industry: Economy,
         mine: bool,
         top: Vec2,
         half: f32,
@@ -791,7 +820,7 @@ pub const Scene = struct {
         const x = top[0];
         const y = top[1];
         const color = if (mine) amber else mint;
-        const duration: f32 = if (mine) economy.mine_seconds else economy.factory_seconds;
+        const duration: f32 = if (mine) Economy.mine_seconds else Economy.factory_seconds;
         const elapsed = if (mine) industry.mining_time else industry.factory_time;
         const seconds_left: u8 = @intFromFloat(@ceil(duration - elapsed));
         var buffer: [figure_len_max + "s".len]u8 = undefined;
@@ -809,11 +838,11 @@ pub const Scene = struct {
     }
 
     /// Why an idle workplace is waiting.
-    fn workplaceStatus(industry: economy.Economy, mine: bool) []const u8 {
+    fn workplaceStatus(industry: Economy, mine: bool) []const u8 {
         const stock_full = if (mine)
-            industry.ore == economy.capacity
+            industry.ore == Economy.capacity
         else
-            industry.goods == economy.capacity;
+            industry.goods == Economy.capacity;
         if (stock_full) return "Stock full";
         if (mine or industry.workers == 0) return "Needs worker";
         return "Needs ore";
@@ -854,7 +883,7 @@ pub const Scene = struct {
     }
 
     fn drawFactoryGears(s: *Scene, p: Vec2, elapsed: f32) void {
-        const turn = std.math.tau * elapsed / economy.factory_seconds;
+        const turn = std.math.tau * elapsed / Economy.factory_seconds;
         s.shape(.factory, p, 21, fade(mint, 0.18 + 0.08 * @sin(3 * turn)));
         s.shape(.factory, p, station_size, mint);
         s.shape(.factory, p, 12.5, casing);
@@ -874,7 +903,7 @@ pub const Scene = struct {
         }
     }
 
-    fn loadIcon(s: *Scene, load: economy.Load, p: Vec2) void {
+    fn loadIcon(s: *Scene, load: Economy.Load, p: Vec2) void {
         switch (load) {
             .miner, .maker => {
                 s.disc(p - Vec2{ 0, 3 }, 2.8, white);
@@ -1055,7 +1084,7 @@ pub const Scene = struct {
         for (w.stations[0..w.station_count]) |st| goods_total += st.goods_received;
         var buffer: [message_len_max]u8 = undefined;
         const goods = print(&buffer, "Goods in cities  {d}", .{goods_total});
-        const loads = [_]economy.Load{ .miner, .ore, .goods };
+        const loads = [_]Economy.Load{ .miner, .ore, .goods };
         const titles = [_][]const u8{ "Worker", "Ore", goods };
         const lefts = [_]f32{ 395, 501, 580 };
         for (loads, titles, lefts) |load, title, x| {
@@ -1067,9 +1096,8 @@ pub const Scene = struct {
 
     /// The service clock opens at 17:42 and runs 1.8 minutes a second; its dot turns amber
     /// while paused.
-    fn drawClock(s: *Scene, elapsed: f32, paused: bool) void {
-        const day_minutes = 24 * 60;
-        const minutes: u32 = (17 * 60 + 42 + @as(u32, @intFromFloat(elapsed * 1.8))) % day_minutes;
+    fn drawClock(s: *Scene, elapsed: f64, paused: bool) void {
+        const minutes = clockMinutes(elapsed);
         var buffer: ["00:00".len]u8 = undefined;
         const clock = print(&buffer, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 });
         s.disc(.{ 902, 28 }, 4.5, if (paused) amber else mint);
@@ -1092,7 +1120,7 @@ pub const Scene = struct {
         const tally: TextStyle = .{ .size = 19, .bold = true, .tracking = 1, .@"align" = .right };
 
         var levels_buffer: [figure_len_max]u8 = undefined;
-        const levels_total = lighting.totalLevels(w.stations[0..w.station_count]);
+        const levels_total = Light.totalLevels(w.stations[0..w.station_count]);
         const levels = print(&levels_buffer, "{d}", .{levels_total});
         var levels_style = tally;
         levels_style.color = amber;

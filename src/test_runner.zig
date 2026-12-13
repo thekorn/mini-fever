@@ -12,6 +12,14 @@ const BORDER: [80]u8 = @splat('=');
 // use in custom panic handler
 var current_test: ?[]const u8 = null;
 
+pub const std_options: std.Options = .{
+    .logFn = log,
+};
+
+// Like the pinned Zig runner, an error-level log fails the run even when every test passes,
+// so the count covers setup, after-each and teardown hooks as well as tests.
+var log_err_count: u32 = 0;
+
 pub fn main(init: std.process.Init) !void {
     var mem: [8192]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&mem);
@@ -87,6 +95,9 @@ pub fn main(init: std.process.Init) !void {
 
         current_test = friendly_name;
         initTestAllocator();
+        // A test may raise the level to see more output; it must not leak into the next test.
+        std.testing.log_level = .warn;
+        const log_err_count_before = log_err_count;
         const result = t.func();
 
         for (after_each.items) |ae| {
@@ -97,11 +108,23 @@ pub fn main(init: std.process.Init) !void {
 
         const ns_taken = slowest.endTiming(io, friendly_name);
 
+        // Read before the leak check: SafeAllocator logs each leak as an error, which still
+        // fails the run but already has its own report.
+        const logged_errors = log_err_count > log_err_count_before;
+
         if (std.testing.allocator_instance.deinit() > 0) {
             leak += 1;
             Printer.status(
                 .fail,
                 "\n{s}\n\"{s}\" - Memory Leak\n{s}\n",
+                .{ BORDER, friendly_name, BORDER },
+            );
+        }
+
+        if (logged_errors) {
+            Printer.status(
+                .fail,
+                "\n{s}\n\"{s}\" - Logged errors\n{s}\n",
                 .{ BORDER, friendly_name, BORDER },
             );
         }
@@ -165,10 +188,33 @@ pub fn main(init: std.process.Init) !void {
     if (leak > 0) {
         Printer.status(.fail, "{d} test{s} leaked\n", .{ leak, if (leak != 1) "s" else "" });
     }
+    if (log_err_count > 0) {
+        const plural_errors = if (log_err_count != 1) "s" else "";
+        Printer.status(.fail, "{d} error{s} logged\n", .{ log_err_count, plural_errors });
+    }
     Printer.fmt("\n", .{});
     try slowest.display();
     Printer.fmt("\n", .{});
-    std.process.exit(if (fail == 0 and leak == 0) 0 else 1);
+    std.process.exit(if (fail == 0 and leak == 0 and log_err_count == 0) 0 else 1);
+}
+
+// Matches the pinned Zig runner's logFn: count error-level messages and print only those at or
+// above std.testing.log_level, so tests can raise or lower verbosity the same way.
+pub fn log(
+    comptime message_level: std.log.Level,
+    comptime scope: @EnumLiteral(),
+    comptime format: []const u8,
+    args: anytype,
+) void {
+    if (@backingInt(message_level) <= @backingInt(std.log.Level.err)) {
+        log_err_count +|= 1;
+    }
+    if (@backingInt(message_level) <= @backingInt(std.testing.log_level)) {
+        std.debug.print(
+            "[" ++ @tagName(scope) ++ "] (" ++ @tagName(message_level) ++ "): " ++ format ++ "\n",
+            args,
+        );
+    }
 }
 
 const Printer = struct {

@@ -47,7 +47,7 @@ watch() {
         fi
         cp src/{scene,font}.zig "$dir/" || continue
         echo 'Building scene...'
-        if zig build-lib "$dir/frame.zig" -dynamic -lc -femit-bin="$dir/next"; then
+        if zig build-lib "$dir/Frame.zig" -dynamic -lc -femit-bin="$dir/next"; then
             mv -f "$dir/next" "$dir/ready"
         else
             echo 'Keeping previous scene. Save again after fixing the error.' >&2

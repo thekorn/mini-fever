@@ -2,6 +2,7 @@
 //! mascot beside the wordmark, and a Start Game button. Drawn on a 960 by 720 design that
 //! keeps the artwork centered and extends the landscape to the window's edges.
 const std = @import("std");
+const assert = std.debug.assert;
 const ui = @import("ui.zig");
 const scene = @import("scene.zig");
 const Vec2 = @import("sim.zig").Vec2;
@@ -315,23 +316,40 @@ fn pine(s: *Scene, x: f32, y: f32, h: f32) void {
     }
 }
 
+/// Each arch costs about 1,200 vertices. Widen the arches beyond 32 per side so a short,
+/// wide window cannot exhaust the shared vertex buffer.
+const arch_count_side_max = 32;
+const arch_span_min = 176;
+const pier_half_width = 14;
+
 fn bridge(s: *Scene, edge: f32) void {
+    assert(edge > 0);
     const steel = rgb(0x23435C);
-    var x = -@ceil(edge / 176) * 176;
-    const first = x;
-    while (x <= edge + 88) : (x += 176) {
-        rect(s, x - 14, 550, 28, 125, ink);
-        rect(s, x - 20, 657, 40, 18, ink);
-        rect(s, x - 22, 675, 44, 4, steel);
+    const arch_count_side = @min(@ceil(edge / arch_span_min), arch_count_side_max);
+    const span = @max(arch_span_min, edge / arch_count_side);
+    const arch_count: usize = 2 * @as(usize, @intFromFloat(arch_count_side));
+    assert(arch_count <= 2 * arch_count_side_max);
+    const first = -arch_count_side * span;
+    for (0..arch_count + 1) |i| {
+        const x = first + @as(f32, @floatFromInt(i)) * span;
+        if (x <= edge + span / 2) {
+            rect(s, x - pier_half_width, 550, 2 * pier_half_width, 125, ink);
+            rect(s, x - 20, 657, 40, 18, ink);
+            rect(s, x - 22, 675, 44, 4, steel);
+        }
     }
-    x = first;
-    while (x < edge) : (x += 176) {
-        var a = Vec2{ x + 14, 644 };
+    // Wider arches keep the ordinary arch's height, so they flatten instead of rising past
+    // the deck.
+    const radius = Vec2{ span / 2 - pier_half_width, arch_span_min / 2 - pier_half_width };
+    for (0..arch_count) |arch| {
+        const x = first + @as(f32, @floatFromInt(arch)) * span;
+        assert(x < edge);
+        var a = Vec2{ x + pier_half_width, 644 };
         var trim: [33]Vec2 = undefined;
         for (&trim, 0..) |*p, i| {
             const angle = @as(f32, @floatFromInt(i)) * std.math.pi / 32;
             const dir = Vec2{ -@cos(angle), -@sin(angle) };
-            const b = Vec2{ x + 88, 644 } + dir * splat(74);
+            const b = Vec2{ x + span / 2, 644 } + dir * radius;
             p.* = b + dir * splat(6);
             s.polygon(&.{ .{ a[0], 554 }, .{ b[0], 554 }, b, a }, ink);
             a = b;

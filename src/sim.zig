@@ -1,14 +1,14 @@
 //! Game simulation: stations, the line the player builds, the train on it, and passengers.
 //! It has no rendering or platform dependencies, so it runs in plain unit tests.
 const std = @import("std");
-const economy = @import("economy.zig");
-const geography = @import("terrain.zig");
-const lighting = @import("light.zig");
+const Economy = @import("Economy.zig");
+const Terrain = @import("Terrain.zig");
+const Light = @import("Light.zig");
 const freight = @import("freight.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
 const transfers = @import("transfer.zig");
-const towns = @import("town.zig");
+const Town = @import("Town.zig");
 const assert = std.debug.assert;
 
 pub const starting_budget = 2000;
@@ -25,6 +25,16 @@ pub fn length(v: Vec2) f32 {
 
 pub fn splat(x: f32) Vec2 {
     return @splat(x);
+}
+
+/// A uniform index below `less_than` that is the same on every target. Drawing a `usize`
+/// reads 32 random bits on wasm32 but 64 on x86_64, so a seed would give the browser another
+/// region and other riders. Drawing a `u64` keeps the sequences native builds always had.
+pub fn indexBelow(random: std.Random, less_than: usize) usize {
+    assert(less_than > 0);
+    const index: usize = @intCast(random.uintLessThan(u64, less_than));
+    assert(index < less_than);
+    return index;
 }
 
 /// Stations come in shapes; a passenger is the shape of the station it wants to reach.
@@ -132,7 +142,8 @@ pub fn Passengers(comptime capacity: usize) type {
     };
 }
 
-const Transaction = struct { amount: i64 = 0, time: f32 = 0 };
+/// `time` is an absolute `World.elapsed` timestamp, so it keeps the same f64 precision.
+const Transaction = struct { amount: i64 = 0, time: f64 = 0 };
 
 pub const Station = struct {
     pos: Vec2,
@@ -140,7 +151,7 @@ pub const Station = struct {
     regional: bool = false,
     goods_received: u32 = 0,
     /// Grows as riders and crates arrive here.
-    light: lighting.Light = .{},
+    light: Light = .{},
     transactions: [4]Transaction = @splat(.{}),
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
@@ -290,7 +301,7 @@ pub const Line = struct {
 
 pub const Train = struct {
     riders: Passengers(train_capacity) = .{},
-    wagon: economy.Wagon = .empty,
+    wagon: Economy.Wagon = .empty,
     /// Index into the line's stops of the stop the train stands at, or is heading to.
     stop: usize = 0,
     /// +1 toward the last stop, -1 toward the first. While stopped, the way it leaves next.
@@ -305,7 +316,7 @@ pub const Train = struct {
     /// Distance along the route where the current trip started.
     from: f32 = 0,
     /// The load whose shift this train is holding for, while stopped.
-    holding_for: ?economy.Load = null,
+    holding_for: ?Economy.Load = null,
     /// Its running cost, and whether it waits at an end for the balance to cover it.
     cost: operating.Cost = .{},
 
@@ -375,21 +386,24 @@ pub const Service = struct {
 
 pub const World = struct {
     seed: u64,
-    terrain: geography.Terrain,
+    terrain: Terrain,
     stations: [max_stations]Station = undefined,
     station_count: usize = 0,
     /// Stations never move after generation, so their surrounding blocks stay valid.
-    town: towns.Town = .{},
+    town: Town = .{},
     services: [max_services]Service = @splat(.{}),
     /// The service the player's line and train controls act on.
     selected: usize = 0,
     rng: std.Random.DefaultPrng,
-    industry: economy.Economy = .{},
+    industry: Economy = .{},
     balance: u64 = starting_budget,
     delivered: u32 = 0,
     /// Passengers who gave up because their station was full or their train was removed.
     missed: u32 = 0,
-    elapsed: f32 = 0,
+    /// Simulated seconds since the game began. An f32 sum stops gaining small frame steps
+    /// within hours: at 144 frames per second its rounding loses about 21 seconds an hour.
+    /// Frame steps and other short durations stay f32 and widen exactly when added.
+    elapsed: f64 = 0,
 
     /// Writes a new game into `w`, replacing all of its previous state. The world is too large
     /// to return by value without a temporary copy, so it is always built in place.
@@ -458,7 +472,7 @@ pub const World = struct {
             var best: f32 = if (regional) 380 else 260;
             var chosen: ?Vec2 = null;
             candidate: for (0..100) |_| {
-                const p = geography.point(random, lo, hi);
+                const p = Terrain.point(random, lo, hi);
                 // Leave the upper right clear for the developer panel at both camera presets.
                 if (regional) {
                     if (p[0] > -100 and p[0] < 1380 and p[1] > -50 and p[1] < 780) continue;
@@ -584,9 +598,10 @@ pub const World = struct {
         w.dropStrandedTransfers();
     }
 
-    /// Call after any edit that can shrink reach. Riders changing lines at a mine or factory
-    /// whose town is cut off give up at once: no rider spawns there to push them out as at a
-    /// town, so they would fill the queue for good. The rest keep their order.
+    /// Call after any edit that can shrink reach, including retiring a line's last train.
+    /// Riders changing lines at a mine or factory whose town is cut off give up at once:
+    /// no rider spawns there to push them out as at a town, so they would fill the queue
+    /// for good. The rest keep their order.
     pub fn dropStrandedTransfers(w: *World) void {
         for (w.stations[0..w.station_count], 0..) |*station, index| {
             if (station.shape.city()) continue;
@@ -658,8 +673,9 @@ pub const World = struct {
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
             if (!s.shape.city()) continue;
-            // A town sends riders only while a line serves it, and dims while none does.
-            const connected = w.served(i);
+            // A town sends riders only while a train calls there, and dims while none does.
+            // Track without trains keeps its queue but carries nobody.
+            const connected = network.boards(w, i);
             s.light.updateConnection(connected, dt);
             if (!connected) continue;
             s.spawn_timer -= dt;
@@ -676,7 +692,7 @@ pub const World = struct {
         }
     }
 
-    /// Whether a line stops at `station`.
+    /// Whether a line's track stops at `station`, with or without trains.
     pub fn served(w: *const World, station: usize) bool {
         for (&w.services) |*service| {
             if (service.line) |*line| if (line.has(station)) return true;
@@ -701,7 +717,7 @@ pub const World = struct {
             // A rider whose town the line no longer reaches gives up their place first.
             if (s.waiting.takeAny(reachable.complement()) == null) return;
         }
-        var pick = w.rng.random().uintLessThan(usize, n);
+        var pick = indexBelow(w.rng.random(), n);
         var shapes = reachable.iterator();
         while (shapes.next()) |shape| : (pick -= 1) {
             if (pick > 0) continue;
@@ -783,7 +799,7 @@ pub const World = struct {
         const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or
             ahead.contains(.triangle);
         // Unload before loading so this train can take the output of its own delivery.
-        for (std.enums.values(economy.Load)) |load| {
+        for (std.enums.values(Economy.Load)) |load| {
             const accepts = switch (load) {
                 .miner => here.shape == .mine,
                 .maker, .ore => here.shape == .factory,
@@ -801,7 +817,7 @@ pub const World = struct {
             }
             return true;
         }
-        for (std.enums.values(economy.Load)) |load| {
+        for (std.enums.values(Economy.Load)) |load| {
             const ships = switch (load) {
                 .miner => here.shape.city() and ahead.contains(.mine),
                 .maker => here.shape.city() and ahead.contains(.factory),
@@ -857,8 +873,8 @@ pub const World = struct {
         const station = line.stops[train.stop];
         const here = &w.stations[station];
         const ahead = w.shapesAhead(line, train.stop, train.dir);
-        const other = &w.services[1 - service_index];
-        const other_line: ?*const Line = if (other.line) |*connection| connection else null;
+        // Nobody changes onto a line without trains.
+        const other_line = network.carrier(w, 1 - service_index);
         const plan = transfers.Plan.init(w.stationSlice(), line, other_line, train, ahead);
         var unreachable_shapes = w.reach(station).complement();
         unreachable_shapes.remove(here.shape);

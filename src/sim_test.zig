@@ -1,7 +1,7 @@
 const std = @import("std");
 const sim = @import("sim.zig");
-const economy = @import("economy.zig");
-const geography = @import("terrain.zig");
+const Economy = @import("Economy.zig");
+const Terrain = @import("Terrain.zig");
 const World = sim.World;
 const Route = sim.Route;
 const Shape = sim.Shape;
@@ -142,6 +142,53 @@ test "a seed reproduces the region and changing it moves the district and outlyi
     }
 }
 
+// The browser and native builds must agree on what a seed means. These values come from x86_64
+// builds, which always drew 64-bit indices; wasm32 drew 32-bit ones and flooded 551 cells for
+// seed 42. Seed 9744 discards 23 regions first, so it covers many draws in a row.
+test "a seed generates the same region on every target" {
+    const Fixture = struct { seed: u64, wet: usize, rivers: usize, hills: usize };
+    const fixtures = [_]Fixture{
+        .{ .seed = 0, .wet = 839, .rivers = 5, .hills = 7 },
+        .{ .seed = 1, .wet = 371, .rivers = 1, .hills = 10 },
+        .{ .seed = 42, .wet = 340, .rivers = 2, .hills = 3 },
+        .{ .seed = 9744, .wet = 758, .rivers = 6, .hills = 11 },
+    };
+    for (fixtures) |fixture| {
+        errdefer std.debug.print("world seed {d}\n", .{fixture.seed});
+        var w: World = undefined;
+        w.init(fixture.seed);
+        try std.testing.expectEqual(fixture.wet, std.mem.countScalar(bool, &w.terrain.water, true));
+        try std.testing.expectEqual(fixture.rivers, w.terrain.river_count);
+        try std.testing.expectEqual(fixture.hills, w.terrain.hill_count);
+    }
+}
+
+// Each town on the line offers two destinations, so every rider is one draw from the rider
+// generator. The order comes from x86_64 builds; a 32-bit draw on wasm32 gives another order.
+test "riders choose their towns in the same order on every target" {
+    var w: World = undefined;
+    quietWorld(&w);
+    w.balance = 30000;
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expect(w.connect(1, 2));
+    // Trigger one arrival per town without advancing the train's boarding timer.
+    w.rng = .init(42);
+    for (0..8) |_| {
+        for (w.stations[0..3]) |*s| s.spawn_timer = 0;
+        w.update(0);
+    }
+    try std.testing.expectEqualSlices(Shape, &.{
+        .triangle, .square, .triangle, .triangle, .triangle, .square, .triangle, .square,
+    }, w.stations[0].waiting.slice());
+    try std.testing.expectEqualSlices(Shape, &.{
+        .triangle, .circle, .circle, .circle, .circle, .triangle, .triangle, .circle,
+    }, w.stations[1].waiting.slice());
+    try std.testing.expectEqualSlices(Shape, &.{
+        .square, .square, .circle, .square, .square, .square, .square, .square,
+    }, w.stations[2].waiting.slice());
+    try std.testing.expectEqual(0, w.missed);
+}
+
 // The town is laid out once, so it must come from the stations the world finally kept, not from
 // a placement attempt that failed. Every block has to clear the corridors between those stations.
 test "town blocks keep clear of every corridor between the placed stations" {
@@ -167,7 +214,7 @@ test "town blocks keep clear of every corridor between the placed stations" {
 
 test "generated regions keep dry distinct stops and affordable passenger and freight openings" {
     try std.testing.expectEqual(Vec2{ 3840, 2160 }, world_size);
-    const last = geography.position(geography.cols * geography.rows - 1);
+    const last = Terrain.position(Terrain.cols * Terrain.rows - 1);
     try std.testing.expectEqual(world_min + world_size, last);
     var inland_lakes: usize = 0;
     var between_coasts: usize = 0;
@@ -180,12 +227,12 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
         const water = &w.terrain.water;
         var west: usize = 0;
         var east: usize = 0;
-        for (0..geography.rows) |y| {
-            west += @intFromBool(water[y * geography.cols]);
-            east += @intFromBool(water[(y + 1) * geography.cols - 1]);
+        for (0..Terrain.rows) |y| {
+            west += @intFromBool(water[y * Terrain.cols]);
+            east += @intFromBool(water[(y + 1) * Terrain.cols - 1]);
         }
-        const north = std.mem.countScalar(bool, water[0..geography.cols], true);
-        const south = std.mem.countScalar(bool, water[water.len - geography.cols ..], true);
+        const north = std.mem.countScalar(bool, water[0..Terrain.cols], true);
+        const south = std.mem.countScalar(bool, water[water.len - Terrain.cols ..], true);
         if (west + east + north + south == 0) {
             if (std.mem.countScalar(bool, water, true) > 20) inland_lakes += 1;
         }
@@ -284,12 +331,12 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
     // Six riders and a crate worth four of them light Millbank. Workers light nothing.
     try std.testing.expectEqual(train_capacity + 4, w.stations[1].light.points);
-    try std.testing.expectEqual(1, @import("light.zig").totalLevels(w.stationSlice()));
+    try std.testing.expectEqual(1, @import("Light.zig").totalLevels(w.stationSlice()));
     try std.testing.expectEqual(0, w.missed);
 }
 
 test "a ready-only line leaves the factory without its crate and delivers riders sooner" {
-    var arrived: [2]f32 = undefined;
+    var arrived: [2]f64 = undefined;
     var crates: [2]u32 = undefined;
     const policies = [_]@import("freight.zig").Policy{ .wait, .ready_only };
     for (policies, &arrived, &crates) |policy, *at, *goods| {
@@ -305,7 +352,7 @@ test "a ready-only line leaves the factory without its crate and delivers riders
         try std.testing.expectEqual(policy == .wait, w.industry.factory_time > 0);
         try std.testing.expectEqual(@as(u8, if (policy == .wait) 0 else 1), w.industry.ore);
         try std.testing.expectEqual(policy == .wait, t.stop == 2 and !t.moving);
-        const expected_load: ?economy.Load = if (policy == .wait) .goods else null;
+        const expected_load: ?Economy.Load = if (policy == .wait) .goods else null;
         try std.testing.expectEqual(expected_load, t.holding_for);
         try runUntil(&w, struct {
             fn done(world: *const World) bool {
@@ -331,7 +378,7 @@ test "a mine fills up until the factory joins, even with three trains" {
     try std.testing.expect(w.addTrain());
     try std.testing.expect(w.addTrain());
     run(&w, 60);
-    try std.testing.expectEqual(economy.capacity, w.industry.ore);
+    try std.testing.expectEqual(Economy.capacity, w.industry.ore);
     try std.testing.expectEqual(0, w.stations[0].goods_received);
     try std.testing.expect(w.connect(0, 4));
     run(&w, 90);
@@ -389,13 +436,21 @@ test "only one line, between two different stations" {
     try std.testing.expect(w.connect(0, 1));
 }
 
+/// Opens a line from `from` to `to` whose train stays at `from`, unpaid, so riders pile up
+/// at `to` while a train still serves it. A line without trains would send no riders.
+fn parkedLine(w: *World, from: usize, to: usize) !void {
+    try std.testing.expect(w.connect(from, to));
+    w.balance = 0;
+    w.services[w.selected].trains[0].cost.seconds = 60;
+}
+
 test "riders want only towns the line reaches, and a full station turns them away" {
     var w: World = undefined;
     w.init(7);
-    try std.testing.expect(w.connect(0, 1));
     // Nobody collects them.
-    w.services[0].train_count = 0;
+    try parkedLine(&w, 1, 0);
     run(&w, 120);
+    try std.testing.expect(w.services[0].trains[0].cost.parked());
     try std.testing.expect(w.stations[0].waiting.full());
     try std.testing.expect(w.missed > 0);
     for (w.stations[0].waiting.slice()) |dest| try std.testing.expectEqual(.square, dest);
@@ -406,8 +461,7 @@ test "a rider whose town left the line gives up their place to a new one" {
     var w: World = undefined;
     fixedWorld(&w);
     for (0..sim.station_capacity) |_| w.stations[0].waiting.push(.triangle);
-    try std.testing.expect(w.connect(0, 1));
-    w.services[0].train_count = 0;
+    try parkedLine(&w, 1, 0);
     run(&w, 10);
     const board = w.stations[0].waiting.slice();
     const arrived = std.mem.countScalar(Shape, board, .square);
@@ -415,8 +469,10 @@ test "a rider whose town left the line gives up their place to a new one" {
     try std.testing.expectEqual(sim.station_capacity, board.len);
     try std.testing.expectEqual(arrived, w.missed);
 
-    // A town the line reaches again keeps its riders.
-    try std.testing.expect(w.connect(1, 2));
+    // A town the line reaches again keeps its riders. The train stays parked.
+    w.balance = 2000;
+    try std.testing.expect(w.connect(0, 2));
+    w.balance = 0;
     run(&w, 10);
     const remaining = std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle);
     try std.testing.expectEqual(sim.station_capacity - arrived, remaining);
@@ -552,7 +608,7 @@ test "trains that start together spread out around the line" {
     const fair_lead = 2 * s.line.?.route.totalLength() * sim.headway_share / max_trains;
     const shortest = fair_lead / (1.5 * sim.train_speed);
     var leaving: [max_trains]bool = @splat(false);
-    var last: ?f32 = null;
+    var last: ?f64 = null;
     var departures: usize = 0;
     while (w.elapsed < 300) {
         w.update(1.0 / 60.0);
@@ -626,4 +682,35 @@ test "removing a reverse line counts only riders once and leaves the queue for t
     run(&w, 30);
     try std.testing.expectEqual(1, w.delivered);
     try std.testing.expectEqual(1, w.missed);
+}
+
+test "an hour of frames adds up to an hour at every common refresh rate" {
+    // Steps a quiet world for one wall-clock hour at each rate. An f32 sum stalls as it grows:
+    // at 144 frames per second it reached only 3579.136 seconds. The f64 sum must stay within
+    // the rounding of the f32 step itself, under a millisecond over the hour.
+    const rates = [_]u32{ 30, 60, 144, 165, 240 };
+    for (rates) |rate| {
+        errdefer std.debug.print("frames per second {d}\n", .{rate});
+        var w: World = undefined;
+        quietWorld(&w);
+        const dt: f32 = 1.0 / @as(f32, @floatFromInt(rate));
+        for (0..rate * 3600) |_| w.update(dt);
+        try std.testing.expectApproxEqAbs(@as(f64, 3600), w.elapsed, 1e-3);
+    }
+}
+
+test "a charge a day into the game ages by the frames that follow it" {
+    // A day in, an f32 clock moves in steps of 1/128 second, so 144 Hz frames would age the
+    // label by 0.28 seconds instead of 0.25. The charge time and the age must stay exact.
+    var w: World = undefined;
+    fixedWorld(&w);
+    const start: f64 = 24 * 60 * 60 + 0.001;
+    w.elapsed = start;
+    try std.testing.expect(w.connect(0, 1));
+    const charge = w.stations[1].transactions[0];
+    try std.testing.expect(charge.amount < 0);
+    try std.testing.expectEqual(start, charge.time);
+    const dt: f32 = 1.0 / 144.0;
+    for (0..36) |_| w.update(dt);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.25), w.elapsed - charge.time, 1e-6);
 }

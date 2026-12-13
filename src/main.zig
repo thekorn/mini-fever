@@ -9,8 +9,8 @@ const board_view = @import("board.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
-const frame = @import("frame.zig");
-const Live = @import("live.zig");
+const Frame = @import("Frame.zig");
+const Live = @import("Live.zig");
 const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
 const Server = @import("debug_server.zig").Server;
@@ -182,7 +182,7 @@ fn playFrame(
 
     // Drawing.
     if (native.live.dir.len != 0) native.live.poll();
-    var view = frame.Frame{
+    var view = Frame{
         .world = &game.world,
         .camera = game.camera,
         .ui = game.overlay(pointing),

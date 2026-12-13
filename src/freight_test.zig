@@ -1,10 +1,10 @@
 const std = @import("std");
-const economy = @import("economy.zig");
+const Economy = @import("Economy.zig");
 const Policy = @import("freight.zig").Policy;
 const expect = std.testing.expect;
 
 test "only a shift with a destination can hold a train" {
-    var e: economy.Economy = .{ .miners = 1, .factory_ore = economy.capacity - 1 };
+    var e: Economy = .{ .miners = 1, .factory_ore = Economy.capacity - 1 };
     try expect(Policy.wait.shouldWait(&e, .ore, 0));
     try expect(!Policy.wait.shouldWait(&e, .ore, 1));
     try expect(!Policy.wait.shouldWait(&e, .goods, 0));
@@ -19,7 +19,7 @@ test "only a shift with a destination can hold a train" {
 }
 
 test "toggling one service releases its hold without changing another service" {
-    const e: economy.Economy = .{ .miners = 1 };
+    const e: Economy = .{ .miners = 1 };
     var policies = [_]Policy{ .wait, .wait };
     policies[1].toggle();
     try std.testing.expectEqualStrings("READY ONLY", policies[1].label());
@@ -31,9 +31,9 @@ test "toggling one service releases its hold without changing another service" {
 }
 
 test "neither setting holds for workers or idle production" {
-    const e: economy.Economy = .{ .workers = 1 };
+    const e: Economy = .{ .workers = 1 };
     for (std.enums.values(Policy)) |policy| {
-        for (std.enums.values(economy.Load)) |load| {
+        for (std.enums.values(Economy.Load)) |load| {
             try expect(!policy.shouldWait(&e, load, 0));
         }
     }

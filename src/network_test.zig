@@ -115,8 +115,8 @@ test "two full trains drain a full interchange without losing or duplicating rid
     try expect(w.delivered == total and w.missed == 0);
 }
 
-// Squares fill the mine while waiting for a retired train, then their line moves away. They give
-// up once, when it is removed, so both lines keep carrying riders instead of blocking on them.
+// Squares wait at the mine to change onto T2, then T2 is removed. They give up once, when it
+// is removed, so both lines keep carrying riders instead of blocking on them.
 test "transfers stranded at the mine give up once instead of blocking both lines" {
     var w: sim.World = undefined;
     w.init(42);
@@ -124,14 +124,8 @@ test "transfers stranded at the mine give up once instead of blocking both lines
     try expect(w.connect(0, 3));
     w.selected = 1;
     try expect(w.connect(3, 1));
-    try expect(operating.retire(&w, &w.services[1], 0));
     const mine = &w.stations[3];
-    for (0..60 * 600) |_| {
-        if (mine.waiting.full()) break;
-        w.update(1.0 / 60.0);
-    }
-    const squares: [sim.station_capacity]sim.Shape = @splat(.square);
-    try std.testing.expectEqualSlices(sim.Shape, &squares, mine.waiting.slice());
+    while (!mine.waiting.full()) mine.waiting.push(.square);
     const missed = w.missed;
     const delivered = w.delivered;
     w.disconnect();
@@ -141,4 +135,54 @@ test "transfers stranded at the mine give up once instead of blocking both lines
     try expect(w.missed == missed + sim.station_capacity);
     for (0..60 * 600) |_| w.update(1.0 / 60.0);
     try expect(w.delivered > delivered);
+}
+
+fn run(w: *sim.World, seconds: u32) void {
+    for (0..seconds * 60) |_| w.update(1.0 / 60.0);
+}
+
+// T2 keeps its track after its only train retires, but must carry nobody: no rider spawns for,
+// changes onto or waits at a workplace for a line without trains. A copy of the world that
+// removes T2 at the same moment is the reference, so both must deliver and lose the same riders.
+// Buying a train again restores T2. Hubs 3, 4 and 7 are a mine, a factory and a town.
+test "a line whose last train retired carries nobody until a train is bought" {
+    for ([_]usize{ 3, 4, 7 }) |hub| {
+        errdefer std.debug.print("hub {d}\n", .{hub});
+        var w: sim.World = undefined;
+        w.init(42);
+        for (0..8) |_| w.addBudget();
+        try expect(w.connect(0, hub));
+        try expect(w.connect(hub, 2));
+        w.selected = 1;
+        try expect(w.connect(hub, 1));
+        // Riders for Millbank are already waiting and riding when the train retires.
+        run(&w, 120);
+        try expect(network.reach(&w, 0).contains(.square));
+        var removed = w;
+        removed.disconnect();
+        try expect(operating.retire(&w, &w.services[1], 0));
+        try expect(w.missed == removed.missed);
+        try expect(network.serves(&w, 1, 1));
+        try expect(!network.boards(&w, 1));
+        try expect(!network.reach(&w, 0).contains(.square));
+        if (!w.stations[hub].shape.city()) {
+            for (w.stations[hub].waiting.slice()) |dest| try expect(dest != .square);
+        }
+        run(&w, 480);
+        run(&removed, 480);
+        const delivered = w.delivered;
+        // Minutes 10 to 30.
+        run(&w, 1200);
+        run(&removed, 1200);
+        try expect(w.delivered - delivered > 300);
+        try expect(w.delivered == removed.delivered);
+        try expect(w.missed == removed.missed);
+        try expect(w.balance == removed.balance);
+
+        const millbank = w.stations[1].light.points;
+        try expect(w.addTrain());
+        try expect(network.reach(&w, 0).contains(.square));
+        run(&w, 300);
+        try expect(w.stations[1].light.points > millbank);
+    }
 }
