@@ -25,16 +25,20 @@ test "the glow widens exactly when arrivals cross a level threshold" {
     }
 }
 
-test "total levels include dark towns and exclude both industries" {
+test "only lit towns count toward total levels" {
     const Stop = struct { shape: @import("sim.zig").Shape, light: Light = .{} };
-    const stops = [_]Stop{
+    var stops = [_]Stop{
         .{ .shape = .circle },
-        .{ .shape = .square, .light = .{ .points = 90 } },
-        .{ .shape = .mine },
-        .{ .shape = .factory },
-        .{ .shape = .triangle, .light = .{ .points = 400 } },
+        .{ .shape = .square },
+        .{ .shape = .triangle },
+        .{ .shape = .mine, .light = .{ .points = 1 } },
+        .{ .shape = .factory, .light = .{ .points = 1 } },
     };
-    try std.testing.expectEqual(9, light.totalLevels(&stops));
+    try std.testing.expectEqual(0, light.totalLevels(&stops));
+    stops[0].light.arrive();
+    try std.testing.expectEqual(1, light.totalLevels(&stops));
+    stops[1].light.points = 90;
+    try std.testing.expectEqual(4, light.totalLevels(&stops));
 }
 
 test "level demand rises by about six riders per minute up to the old limit" {

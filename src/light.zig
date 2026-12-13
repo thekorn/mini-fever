@@ -59,7 +59,7 @@ pub const Light = struct {
 pub fn totalLevels(stations: anytype) u32 {
     var total: u32 = 0;
     for (stations) |st| {
-        if (st.shape.city()) total += st.light.level();
+        if (st.shape.city() and st.light.points > 0) total += st.light.level();
     }
     return total;
 }
