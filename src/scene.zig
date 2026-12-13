@@ -5,6 +5,7 @@ const sim = @import("sim.zig");
 const terrain = @import("terrain.zig");
 const economy = @import("economy.zig");
 const font = @import("font.zig");
+const lighting = @import("light.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
@@ -410,6 +411,11 @@ pub const Scene = struct {
             s.rawPolyline(&ring, 2, fade(white, 0.4 * (1 - phase)), true);
         }
 
+        // A town's light widens with its level, under the warning halo of a full board.
+        if (st.light.glow()) |g| {
+            s.disc(st.pos, r + g.width * 1.6, fade(amber, g.alpha * 0.45));
+            s.disc(st.pos, r + g.width, fade(amber, g.alpha));
+        }
         const fill = @as(f32, @floatFromInt(st.waiting.len)) / sim.station_capacity;
         if (fill > 0.5) s.disc(st.pos, r + 6 + 34 * (fill - 0.5), fade(coral, 0.16));
         const target = if (ui.drag_from) |from| w.canConnect(from, i) else canStartAt(w, i);
@@ -605,9 +611,9 @@ pub const Scene = struct {
         s.text(clock, 914, 22, clock_style);
         if (ui.paused) s.text("Paused", 914 + textWidth(clock, clock_style) + 12, 23, .{ .size = 10, .color = amber, .bold = true, .tracking = 1.2 });
 
-        const delivered = std.mem.print(&buf, "{d}", .{w.delivered}) catch unreachable;
-        s.text("Delivered", 1130, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
-        s.text(delivered, 1130, 24, .{ .size = 19, .bold = true, .tracking = 1, .@"align" = .right });
+        const levels = std.mem.print(&buf, "{d}", .{lighting.totalLevels(w.stations[0..w.station_count])}) catch unreachable;
+        s.text("Town levels", 1130, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
+        s.text(levels, 1130, 24, .{ .size = 19, .bold = true, .tracking = 1, .color = amber, .@"align" = .right });
         const missed = std.mem.print(&buf, "{d}", .{w.missed}) catch unreachable;
         s.text("Gave up", 1250, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
         s.text(missed, 1250, 24, .{ .size = 19, .bold = true, .tracking = 1, .color = if (w.missed > 0) amber else muted, .@"align" = .right });

@@ -3,6 +3,7 @@
 const std = @import("std");
 const economy = @import("economy.zig");
 const geography = @import("terrain.zig");
+const lighting = @import("light.zig");
 
 pub const starting_budget = 2000;
 pub const track_rate = 1.0;
@@ -104,6 +105,8 @@ pub const Station = struct {
     shape: Shape,
     regional: bool = false,
     goods_received: u32 = 0,
+    /// Grows as riders and crates arrive here.
+    light: lighting.Light = .{},
     transactions: [4]Transaction = @splat(.{}),
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
@@ -583,6 +586,7 @@ pub const World = struct {
             t.wagon.remove(load);
             if (load == .goods) {
                 here.goods_received += 1;
+                here.light.receiveCrate();
                 w.earn(here, goods_price);
             } else {
                 w.industry.receive(load);
@@ -644,6 +648,7 @@ pub const World = struct {
             t.board_timer -= board_interval;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
+                here.light.arrive();
                 w.earn(here, fare);
             } else if (w.transfer(t, here, ahead)) {
                 continue;

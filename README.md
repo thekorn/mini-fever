@@ -108,7 +108,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.
 
-The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
+Each passenger who arrives gives the town one point of light, and each crate of goods gives four. A lit town glows amber, and the glow widens at 30, 90, 200 and 400 points, which are levels 2 to 5. The header adds up the levels of every lit town. Beside it, in amber, it counts passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title counts delivered passengers and those who gave up.
 
 `zig build test` runs the simulation tests, which need no GPU or display.
 

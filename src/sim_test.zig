@@ -193,6 +193,9 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expectEqual(fare, w.stations[1].transactions[1].amount);
     try std.testing.expectEqual(train_capacity, w.delivered);
     try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
+    // Six riders and a crate worth four of them light Millbank. Workers light nothing.
+    try std.testing.expectEqual(train_capacity + 4, w.stations[1].light.points);
+    try std.testing.expectEqual(1, @import("light.zig").totalLevels(w.stationSlice()));
     try std.testing.expectEqual(0, w.missed);
 }
 
