@@ -1,20 +1,21 @@
 const std = @import("std");
 const sim = @import("sim.zig");
 const network = @import("network.zig");
+const operating = @import("operating.zig");
 const expect = std.testing.expect;
 
-fn district() sim.World {
-    var w = sim.World.init(1);
+fn district(w: *sim.World) void {
+    w.init(1);
     w.balance = 20000;
     for (w.stationSlice()) |*s| s.spawn_timer = std.math.inf(f32);
     w.stations[0].pos = .{ 100, 100 };
     w.stations[1].pos = .{ 300, 100 };
     w.stations[2].pos = .{ 300, 400 };
-    return w;
 }
 
 test "the second line opens at any stop and edits preserve exactly one interchange" {
-    var w = district();
+    var w: sim.World = undefined;
+    district(&w);
     try expect(w.connect(0, 1));
     try expect(w.connect(1, 3));
     try expect(!network.canStartAt(&w, 1));
@@ -41,7 +42,8 @@ test "the second line opens at any stop and edits preserve exactly one interchan
 }
 
 test "selection controls purchases and track picking without changing reach" {
-    var w = district();
+    var w: sim.World = undefined;
+    district(&w);
     try expect(w.connect(0, 1));
     w.selected = 1;
     try expect(w.connect(1, 2));
@@ -67,7 +69,8 @@ test "selection controls purchases and track picking without changing reach" {
 }
 
 test "a two-leg ride earns one fare and one delivery only at the final town" {
-    var w = district();
+    var w: sim.World = undefined;
+    district(&w);
     try expect(w.connect(0, 1));
     w.selected = 1;
     try expect(w.connect(2, 1));
@@ -91,7 +94,8 @@ test "a two-leg ride earns one fare and one delivery only at the final town" {
 }
 
 test "two full trains drain a full interchange without losing or duplicating riders" {
-    var w = district();
+    var w: sim.World = undefined;
+    district(&w);
     try expect(w.connect(0, 1));
     w.selected = 1;
     try expect(w.connect(2, 1));
@@ -109,4 +113,32 @@ test "two full trains drain a full interchange without losing or duplicating rid
         if (w.delivered == total) break;
     }
     try expect(w.delivered == total and w.missed == 0);
+}
+
+// Squares fill the mine while waiting for a retired train, then their line moves away. They give
+// up once, when it is removed, so both lines keep carrying riders instead of blocking on them.
+test "transfers stranded at the mine give up once instead of blocking both lines" {
+    var w: sim.World = undefined;
+    w.init(42);
+    for (0..8) |_| w.addBudget();
+    try expect(w.connect(0, 3));
+    w.selected = 1;
+    try expect(w.connect(3, 1));
+    try expect(operating.retire(&w, &w.services[1], 0));
+    const mine = &w.stations[3];
+    for (0..60 * 600) |_| {
+        if (mine.waiting.full()) break;
+        w.update(1.0 / 60.0);
+    }
+    const squares: [sim.station_capacity]sim.Shape = @splat(.square);
+    try std.testing.expectEqualSlices(sim.Shape, &squares, mine.waiting.slice());
+    const missed = w.missed;
+    const delivered = w.delivered;
+    w.disconnect();
+    try expect(w.missed == missed + sim.station_capacity);
+    try expect(mine.waiting.len == 0);
+    try expect(w.connect(3, 2));
+    try expect(w.missed == missed + sim.station_capacity);
+    for (0..60 * 600) |_| w.update(1.0 / 60.0);
+    try expect(w.delivered > delivered);
 }

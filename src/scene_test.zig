@@ -1,5 +1,6 @@
 const std = @import("std");
 const sim = @import("sim.zig");
+const board = @import("board.zig");
 const view = @import("scene.zig");
 const Vec2 = sim.Vec2;
 const Camera = view.Camera;
@@ -77,9 +78,10 @@ test "zoom holds its focus while the pointer moves, then pan preserves picking" 
 }
 
 test "the footer switches from a shortfall to an affordable opening at the exact price" {
-    var world = sim.World.init(42);
+    var world: sim.World = undefined;
+    world.init(42);
     const cost = world.connectionCost(0, 1);
-    const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
     defer std.testing.allocator.free(vertices);
     var scene: Scene = .{ .vertices = vertices };
     const ui: Ui = .{
@@ -109,7 +111,8 @@ test "the footer switches from a shortfall to an affordable opening at the exact
 }
 
 test "a busy freight line fits the frame and draws later layers in front" {
-    var world = sim.World.init(42);
+    var world: sim.World = undefined;
+    world.init(42);
     try std.testing.expect(world.connect(0, 3));
     try std.testing.expect(world.connect(3, 4));
     try std.testing.expect(world.connect(4, 1));
@@ -117,7 +120,7 @@ test "a busy freight line fits the frame and draws later layers in front" {
     for (0..sim.station_capacity) |_| world.stations[0].waiting.push(.square);
     for (0..60) |_| world.update(1.0 / 60.0);
 
-    const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
     defer std.testing.allocator.free(vertices);
     const drawing = @import("frame.zig");
     var input = drawing.Frame{
@@ -143,4 +146,120 @@ test "a busy freight line fits the frame and draws later layers in front" {
         depth = v.pos[2];
     }
     try std.testing.expect(depth < frame[0].pos[2]);
+}
+
+fn fitCamera() Camera {
+    var camera: Camera = .{};
+    camera.update(1, map_center, -30, .{ 0, 0 });
+    std.debug.assert(camera.zoom == board.fit_zoom);
+    return camera;
+}
+
+/// Draws one frame into exactly the shared budget. Safety builds panic when it overflows, and
+/// other builds drop shapes so the count stops within one shape of the budget. Requiring an
+/// eighth to stay unused catches that truncation and leaves room for heavier seeds.
+fn expectFrameFits(vertices: []Vertex, world: *const sim.World, ui: Ui, camera: Camera) !void {
+    std.debug.assert(vertices.len == board.vertex_count_max);
+    var scene: Scene = .{ .vertices = vertices };
+    scene.drawWorld(world, ui, camera);
+    try std.testing.expect(scene.len > 0);
+    try std.testing.expectEqual(0, scene.len % 3);
+    try std.testing.expect(scene.len <= board.vertex_count_max - board.vertex_count_max / 8);
+}
+
+const paused_ui: Ui = .{
+    .cursor = map_center,
+    .hover = null,
+    .drag_from = null,
+    .paused = true,
+    .rejected_cost = null,
+};
+
+test "four paused rebuilds of every station fit the frame budget at fit zoom" {
+    // Seed 0 drew 276,543 vertices here, past the old 1 << 18: Debug panicked and ReleaseSmall
+    // dropped shapes. Time stands still, so every spending label stays on screen.
+    var world: sim.World = undefined;
+    world.init(0);
+    world.balance = 1_000_000;
+    for (0..4) |round| {
+        if (round > 0) world.disconnect();
+        for (0..sim.max_stations - 1) |i| try std.testing.expect(world.connect(i, i + 1));
+    }
+    // Opening the line charges its second stop and each extension the new one.
+    for (world.stations[1..world.station_count]) |*st| {
+        for (st.transactions) |transaction| {
+            try std.testing.expect(transaction.amount < 0);
+            try std.testing.expectEqual(world.elapsed, transaction.time);
+        }
+    }
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
+    defer std.testing.allocator.free(vertices);
+    const camera = fitCamera();
+    try expectFrameFits(vertices, &world, paused_ui, camera);
+    world.disconnect();
+    try expectFrameFits(vertices, &world, paused_ui, camera);
+}
+
+test "full trains, queues and payments fit at fit zoom and beside every station" {
+    // The largest charge is a train plus track across the whole region, since an octilinear
+    // leg is never longer than its width plus its height. Earnings merge only within a
+    // fraction of a second, far below it. So "-8888" is the widest label in the heaviest digit.
+    const charge_max = @ceil((sim.world_size[0] + sim.world_size[1]) * sim.track_rate) +
+        sim.train_price;
+    comptime std.debug.assert(charge_max <= 8888);
+
+    var world: sim.World = undefined;
+    world.init(0);
+    world.balance = 1_000_000;
+    for (0..sim.max_stations - 2) |i| try std.testing.expect(world.connect(i, i + 1));
+    world.selected = 1;
+    try std.testing.expect(world.connect(sim.max_stations - 2, sim.max_stations - 1));
+    for (0..sim.max_services) |index| {
+        world.selected = index;
+        for (1..sim.max_trains) |_| try std.testing.expect(world.addTrain());
+        const service = &world.services[index];
+        try std.testing.expectEqual(sim.max_trains, service.train_count);
+        // Squares are the costliest rider and passenger shape.
+        for (service.trains[0..service.train_count]) |*train| {
+            while (!train.riders.full()) train.riders.push(.square);
+        }
+    }
+    for (world.stationSlice()) |*st| {
+        while (!st.waiting.full()) st.waiting.push(.square);
+        for (&st.transactions) |*transaction| {
+            transaction.* = .{ .amount = -8888, .time = world.elapsed };
+        }
+        // The header totals every city's goods in the same 32 bits.
+        st.goods_received = std.math.maxInt(u32) / sim.max_stations;
+        st.light.points = std.math.maxInt(u32);
+    }
+    world.industry = .{
+        .miners = 1,
+        .workers = 1,
+        .factory_ore = 1,
+        .mined = std.math.maxInt(u32),
+        .made = std.math.maxInt(u32),
+    };
+    world.balance = std.math.maxInt(u64);
+    world.delivered = std.math.maxInt(u32);
+    world.missed = std.math.maxInt(u32);
+
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
+    defer std.testing.allocator.free(vertices);
+    var hover_ui = paused_ui;
+    hover_ui.hover = 0;
+    hover_ui.rejected_cost = std.math.maxInt(u64);
+    var drag_ui = hover_ui;
+    drag_ui.drag_from = 0;
+    drag_ui.hover = sim.max_stations - 1;
+    const fit = fitCamera();
+    try expectFrameFits(vertices, &world, hover_ui, fit);
+    try expectFrameFits(vertices, &world, drag_ui, fit);
+    // From 0.75 up, stations draw their boards and queues, but only those near the screen.
+    for (world.stationSlice()) |*st| {
+        var camera: Camera = .{ .zoom = 0.75, .target = 0.75 };
+        camera.offset = map_center - st.pos * sim.splat(camera.zoom);
+        camera.update(0, map_center, 0, .{ 0, 0 });
+        try expectFrameFits(vertices, &world, hover_ui, camera);
+    }
 }

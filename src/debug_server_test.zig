@@ -14,8 +14,9 @@ const Game = struct {
     playing: bool,
     music: Music = .{},
 
-    fn init(options: struct { paused: bool, playing: bool }) Game {
-        return .{ .world = World.init(42), .paused = options.paused, .playing = options.playing };
+    fn init(game: *Game, options: struct { paused: bool, playing: bool }) void {
+        game.* = .{ .world = undefined, .paused = options.paused, .playing = options.playing };
+        game.world.init(42);
     }
 
     fn command(self: *Game, line: []const u8) !Action {
@@ -66,7 +67,8 @@ fn connectBackedUp(server: *Server, game: *Game) !c_int {
 }
 
 test "debug commands respect Start Game, reject extra fields and top up while paused" {
-    var game = Game.init(.{ .paused = true, .playing = false });
+    var game: Game = undefined;
+    game.init(.{ .paused = true, .playing = false });
     const initial = game.world.balance;
     const play = "{\"command\":\"resume\"}";
     try std.testing.expectError(error.StartGameFirst, game.command(play));
@@ -86,7 +88,8 @@ test "debug commands respect Start Game, reject extra fields and top up while pa
 }
 
 test "music commands work on the title screen and preserve volume while muted" {
-    var game = Game.init(.{ .paused = false, .playing = false });
+    var game: Game = undefined;
+    game.init(.{ .paused = false, .playing = false });
     const mute_value = "{\"command\":\"mute\",\"value\":null}";
     try std.testing.expectError(error.InvalidRequest, game.command(mute_value));
     _ = try game.command("{\"command\":\"mute\"}");
@@ -115,7 +118,8 @@ test "debug stream sends a snapshot before applying a split command" {
     defer server.deinit();
     const fd = try connect(&server);
     defer _ = c.close(fd);
-    var game = Game.init(.{ .paused = false, .playing = true });
+    var game: Game = undefined;
+    game.init(.{ .paused = false, .playing = true });
     const parts = [_][]const u8{ "{\"command\":\"pa", "use\"}\n" };
     const prefixes = [_][]const u8{
         "{\"state\":",
@@ -133,7 +137,8 @@ test "debug stream sends a snapshot before applying a split command" {
 }
 
 test "quit works on the title screen, replies and survives the client hanging up" {
-    var game = Game.init(.{ .paused = false, .playing = false });
+    var game: Game = undefined;
+    game.init(.{ .paused = false, .playing = false });
     const quit = "{\"command\":\"quit\"}\n";
     for ([_]bool{ false, true }) |hang_up| {
         var server = try Server.init();
@@ -164,7 +169,8 @@ test "quit works on the title screen, replies and survives the client hanging up
 test "quit waits until its queued reply is sent and ignores later commands" {
     var server = try Server.init();
     defer server.deinit();
-    var game = Game.init(.{ .paused = false, .playing = true });
+    var game: Game = undefined;
+    game.init(.{ .paused = false, .playing = true });
     const fd = try connectBackedUp(&server, &game);
     defer _ = c.close(fd);
     try sendAll(fd, "{\"command\":\"quit\"}\n{\"command\":\"pause\"}\n");
@@ -209,7 +215,8 @@ test "quit ends within a bounded number of frames for a stuck or vanished peer" 
     for ([_]bool{ false, true }) |hang_up| {
         var server = try Server.init();
         defer server.deinit();
-        var game = Game.init(.{ .paused = false, .playing = true });
+        var game: Game = undefined;
+        game.init(.{ .paused = false, .playing = true });
         var fd = try connectBackedUp(&server, &game);
         defer if (fd >= 0) {
             _ = c.close(fd);

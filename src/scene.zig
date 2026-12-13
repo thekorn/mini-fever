@@ -64,6 +64,12 @@ const line_colors = [sim.max_services]Color{ coral, rgb(0x59B4FF) };
 const line_lights = [sim.max_services]Color{ coral_light, rgb(0xBFE1FF) };
 const line_names = [sim.max_services][]const u8{ "Timber", "Tide" };
 
+comptime {
+    // The routes and the footer find the other line as `1 - selected`, and the opening hint
+    // names T1 and T2.
+    assert(sim.max_services == 2);
+}
+
 /// Station names, in the order the world creates its stations.
 const station_names = [sim.max_stations][]const u8{
     "Pine End",   "Millbank", "Highmoor", "Ridge Mine", "Bay Factory",
@@ -120,6 +126,45 @@ fn canStartAt(w: *const sim.World, i: usize) bool {
 }
 
 const station_size = 15;
+
+/// How far a station's boards and labels reach from its center, so a station just off screen
+/// still draws the parts that reach onto it.
+const station_reach = Vec2{ 190, 120 };
+/// How far beside a station its payments rise.
+const amount_offset_x = 92;
+
+/// Waiting riders stand in rows of this many on the board above a city.
+const queue_columns = 6;
+/// Distance between neighboring riders on the queue board.
+const queue_pitch = 15.0;
+
+/// Half the size of the queue board for `count` waiting riders.
+fn queueBoardHalfSize(count: usize) Vec2 {
+    const columns: f32 = @floatFromInt(@min(count, queue_columns));
+    const rows: f32 = @floatFromInt(@divCeil(count, queue_columns));
+    return .{ 7 + columns * (queue_pitch / 2.0), 3.5 + rows * (queue_pitch / 2.0) };
+}
+
+comptime {
+    // A full city's queue board, with its border, must stay inside the reach that keeps it
+    // drawn near the screen edge, and clear of the payments rising beside the city.
+    const full = queueBoardHalfSize(sim.station_capacity);
+    assert(station_size + 16 + 2 * full[1] + 1.5 <= station_reach[1]);
+    assert(full[0] + 1.5 < amount_offset_x);
+}
+
+/// Riders sit in rows of this many behind the cab, one row on each side of the train.
+const rider_columns = 3;
+const rider_rows = 2;
+/// Distance between neighboring riders along the train.
+const rider_pitch = 12.0;
+
+comptime {
+    // Every rider has a seat of its own.
+    assert(sim.train_capacity <= rider_columns * rider_rows);
+    // The last seat in a row, at its rider's widest, stays behind the cab's stripe at 23.5.
+    assert(-16 + (rider_columns - 1) * rider_pitch + 5 < 23.5 - 1.8);
+}
 
 const Align = enum { left, center, right };
 
@@ -375,13 +420,26 @@ pub const Scene = struct {
         }
     }
 
+    /// Draws the map in world space under `camera`, then the amounts and bars in board space.
     pub fn drawWorld(s: *Scene, w: *const sim.World, ui: Ui, camera: Camera) void {
         s.len = 0;
         s.z = 1;
         s.camera = camera;
         s.drawLandscape(w);
+        s.drawRoutes(w);
+        if (ui.drag_from) |from| s.drawDragPreview(w, ui, from);
+        s.drawStations(w, ui);
+        for (&w.services, line_colors) |*service, color| {
+            for (0..service.train_count) |k| s.drawTrain(service, k, color);
+        }
+        s.camera = .{};
+        s.drawAmounts(w, camera);
+        s.drawHeader(w, ui);
+        s.drawFooter(w, ui);
+    }
 
-        // The other line first, so the selected one stays on top where they cross.
+    /// The other line first, so the selected one stays on top where they cross.
+    fn drawRoutes(s: *Scene, w: *const sim.World) void {
         for ([_]usize{ 1 - w.selected, w.selected }) |index| {
             const line = w.services[index].line orelse continue;
             const route = line.route.slice();
@@ -395,46 +453,52 @@ pub const Scene = struct {
             s.polyline(route, 10, color);
             s.polyline(route, 2.5, fade(line_lights[index], 0.8));
         }
+    }
 
-        if (ui.drag_from) |from| {
-            // A moved end is redrawn from the stop before it.
-            const origin = if (ui.move_end)
-                endpoint.anchor(&w.services[w.selected], from) orelse from
-            else
-                from;
-            var target = ui.cursor;
-            if (ui.hover) |hover| {
-                if (hover != from) target = w.stations[hover].pos;
-            }
-            const preview = sim.Route.octilinear(w.stations[origin].pos, target);
-            const valid = if (ui.hover) |hover|
-                canEndAt(w, ui, from, hover) or hover == from
-            else
-                ui.move_end or canStartAt(w, from);
-            const preview_color = if (valid)
-                fade(line_colors[w.selected], 0.55)
-            else
-                fade(muted, 0.35);
-            s.polyline(preview.slice(), 10, preview_color);
+    /// The track a drag from station `from` would build, dimmed where it cannot.
+    fn drawDragPreview(s: *Scene, w: *const sim.World, ui: Ui, from: usize) void {
+        assert(ui.drag_from == from);
+        // A moved end is redrawn from the stop before it.
+        const origin = if (ui.move_end)
+            endpoint.anchor(&w.services[w.selected], from) orelse from
+        else
+            from;
+        var target = ui.cursor;
+        if (ui.hover) |hover| {
+            if (hover != from) target = w.stations[hover].pos;
         }
+        const preview = sim.Route.octilinear(w.stations[origin].pos, target);
+        const valid = if (ui.hover) |hover|
+            canEndAt(w, ui, from, hover) or hover == from
+        else
+            ui.move_end or canStartAt(w, from);
+        const preview_color = if (valid)
+            fade(line_colors[w.selected], 0.55)
+        else
+            fade(muted, 0.35);
+        s.polyline(preview.slice(), 10, preview_color);
+    }
 
-        // Include boards and labels even when their station is just off screen.
-        const margin = Vec2{ 190, 120 } * splat(@max(0.75, camera.zoom));
+    /// Draws the stations on screen, and those just off it whose boards and labels reach in.
+    fn drawStations(s: *Scene, w: *const sim.World, ui: Ui) void {
+        const camera = s.camera;
+        const margin = station_reach * splat(@max(0.75, camera.zoom));
         for (w.stations[0..w.station_count], 0..) |*st, i| {
             const distance = @abs(camera.project(st.pos) - map_center);
             if (@reduce(.Or, distance > map_size * splat(0.5) + margin)) continue;
             s.drawStation(w, st, i, ui);
         }
-        for (&w.services, line_colors) |*service, color| {
-            for (0..service.train_count) |k| s.drawTrain(service, k, color);
-        }
-        s.camera = .{};
-        // Keep amounts legible at every zoom, clear of queues and workplace boards.
+    }
+
+    /// Recent payments rise beside each station in board space, to stay legible at every
+    /// zoom and clear of queues and workplace boards.
+    fn drawAmounts(s: *Scene, w: *const sim.World, camera: Camera) void {
+        assert(s.camera.zoom == 1);
         for (w.stations[0..w.station_count]) |*st| {
             const p = camera.project(st.pos);
             if (!overMap(p)) continue;
             const side: f32 = if (p[0] > map_center[0]) -1 else 1;
-            const x = p[0] + side * 92;
+            const x = p[0] + side * amount_offset_x;
             const offset: f32 = if (st.shape.city() and p[1] > top_bar + 120) -26 else 64;
             const y = @min(p[1] + offset, board_size[1] - bottom_bar - 20);
             var next_y = y;
@@ -457,8 +521,6 @@ pub const Scene = struct {
                 next_y = top - 22;
             }
         }
-        s.drawHeader(w, ui);
-        s.drawFooter(w, ui);
     }
 
     // Join edge midpoints around each run of wet corners. Opposite corners form
@@ -565,11 +627,47 @@ pub const Scene = struct {
     fn drawStation(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize, ui: Ui) void {
         const camera = s.camera;
         defer s.camera = camera;
+        // Zoomed out, a station keeps its smallest legible size around its place on the map.
         const overview = camera.zoom < 0.75;
         if (overview) {
             s.camera.zoom = 0.75;
             s.camera.offset = camera.project(st.pos) - st.pos * splat(s.camera.zoom);
         }
+        s.drawStationHalos(w, st, i, ui);
+        s.drawStationMark(w, st, i);
+
+        const name = stationName(i);
+        const label: TextStyle = .{
+            .size = if (overview) 9 else 14,
+            .bold = true,
+            .tracking = 0.9,
+            .@"align" = .center,
+            .halo = true,
+        };
+        const name_y = if (overview or st.shape.city())
+            st.pos[1] + station_size + 14
+        else
+            st.pos[1] - 43;
+        s.text(name, st.pos[0], name_y, label);
+        if (overview) return;
+        const chips_left = st.pos[0] + textWidth(name, label) / 2 + 24;
+        s.drawLineChips(w, i, .{ chips_left, name_y + 7 });
+        if (st.shape.city()) {
+            s.drawGoodsReceived(st);
+            s.drawQueueBoard(st);
+        } else {
+            s.drawWorkplaceBoard(w.industry, st.pos, st.shape == .mine);
+        }
+    }
+
+    /// The invitation, town light, crowding, and drag highlight behind a station.
+    fn drawStationHalos(
+        s: *Scene,
+        w: *const sim.World,
+        st: *const sim.Station,
+        i: usize,
+        ui: Ui,
+    ) void {
         const r: f32 = station_size;
         const on_line = w.served(i);
         // Stations no line reaches yet pulse outward to invite a drag.
@@ -597,7 +695,11 @@ pub const Scene = struct {
             s.disc(st.pos, r + 17, fade(white, 0.08));
             s.disc(st.pos, r + 10, fade(white, 0.12));
         }
+    }
 
+    /// The station's shape in its casing, with what it makes or wants inside.
+    fn drawStationMark(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize) void {
+        const r: f32 = station_size;
         // The station both lines share wears a second ring, like a transfer on a network map.
         if (network.interchange(w) == i) {
             s.disc(st.pos, r + 11, white);
@@ -616,122 +718,138 @@ pub const Scene = struct {
             .square => s.roundRect(st.pos, .{ 1, 0 }, r * 0.3, r * 0.3, 1.5, coral),
             else => s.shape(st.shape, st.pos, r * 0.24, white),
         }
+    }
 
-        const name = stationName(i);
-        const label: TextStyle = .{
-            .size = if (overview) 9 else 14,
+    /// A chip from `left` on for each line that stops at station `i`, like the signs on the
+    /// platform.
+    fn drawLineChips(s: *Scene, w: *const sim.World, i: usize, left: Vec2) void {
+        const chip_style: TextStyle = .{
+            .size = 9,
+            .color = background,
             .bold = true,
-            .tracking = 0.9,
             .@"align" = .center,
-            .halo = true,
         };
-        const name_y = if (overview or st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
-        s.text(name, st.pos[0], name_y, label);
-        if (overview) return;
-        // A chip after the name for each line that stops here, like the signs on the platform.
-        var chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
+        var chip = left;
         for (network.labels, line_colors, 0..) |tag, color, index| {
             if (!network.serves(w, index, i)) continue;
-            const chip_y = name_y + 7;
-            s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, color);
-            const chip_style: TextStyle = .{
-                .size = 9,
-                .color = background,
-                .bold = true,
-                .@"align" = .center,
-            };
-            s.text(tag, chip_x, chip_y - 4.5, chip_style);
-            chip_x += 33;
+            s.roundRect(chip, .{ 1, 0 }, 14, 9, 4, color);
+            s.text(tag, chip[0], chip[1] - 4.5, chip_style);
+            chip[0] += 33;
         }
+    }
 
+    /// The board above a mine or the factory: its recipe, its stock, and what it is doing.
+    fn drawWorkplaceBoard(s: *Scene, industry: economy.Economy, pos: Vec2, mine: bool) void {
+        const top = Vec2{ pos[0], pos[1] - 106 };
+        const color = if (mine) amber else mint;
+        const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
+        const half: f32 = if (mine) 112 else 180;
+        const active = if (mine) industry.miners > 0 else industry.making();
+        const frame_center = top + Vec2{ 0, 23 };
+        s.roundRect(frame_center, .{ 1, 0 }, half + 1, 32, 7, if (active) color else border);
+        s.roundRect(frame_center, .{ 1, 0 }, half, 31, 6, panel);
+        const recipe_style: TextStyle = .{
+            .size = 11,
+            .color = color,
+            .bold = true,
+            .@"align" = .center,
+        };
+        s.text(recipe, top[0], top[1], recipe_style);
         var buffer: [message_len_max]u8 = undefined;
-        const x = st.pos[0];
-        if (!st.shape.city()) {
-            const y = st.pos[1] - 106;
-            const mine = st.shape == .mine;
-            const industry = w.industry;
-            const color = if (mine) amber else mint;
-            const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
-            const half: f32 = if (mine) 112 else 180;
-            const active = if (mine) industry.miners > 0 else industry.making();
-            s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half + 1, 32, 7, if (active) color else border);
-            s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half, 31, 6, panel);
-            const recipe_style: TextStyle = .{
-                .size = 11,
-                .color = color,
-                .bold = true,
-                .@"align" = .center,
-            };
-            s.text(recipe, x, y, recipe_style);
-            const stock = if (mine)
-                print(&buffer, "Mined {d}  /  Stock {d}/{d}", .{
-                    industry.mined,
-                    industry.ore,
-                    economy.capacity,
-                })
-            else
-                print(&buffer, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{
-                    industry.workers,
-                    industry.factory_ore,
-                    industry.made,
-                    industry.goods,
-                    economy.capacity,
-                });
-            s.text(stock, x, y + 19, .{ .size = 9, .@"align" = .center });
-            if (active) {
-                const duration: f32 = if (mine) economy.mine_seconds else economy.factory_seconds;
-                const elapsed = if (mine) industry.mining_time else industry.factory_time;
-                const seconds_left: u8 = @intFromFloat(@ceil(duration - elapsed));
-                const remaining = print(&buffer, "{d}s", .{seconds_left});
-                const action = if (mine) "Mining" else "Making goods";
-                const style: TextStyle = .{ .size = 9, .bold = true, .color = color };
-                const left = x - half + 14;
-                const start = left + textWidth(action, style) + 12;
-                const width = x + half - 46 - start;
-                s.text(action, left, y + 36, style);
-                s.text(remaining, x + half - 34, y + 36, style);
-                s.box(.{ start + width / 2, y + 40 }, .{ 1, 0 }, width / 2, 3, border);
-                const progress = width * elapsed / duration;
-                s.box(.{ start + progress / 2, y + 40 }, .{ 1, 0 }, progress / 2, 3, color);
-            } else {
-                const stock_full = if (mine)
-                    industry.ore == economy.capacity
-                else
-                    industry.goods == economy.capacity;
-                const status = if (stock_full)
-                    "Stock full"
-                else if (mine or industry.workers == 0)
-                    "Needs worker"
-                else
-                    "Needs ore";
-                s.text(status, x, y + 36, .{ .size = 9, .color = muted, .@"align" = .center });
-            }
-            return;
+        const stock = if (mine)
+            print(&buffer, "Mined {d}  /  Stock {d}/{d}", .{
+                industry.mined,
+                industry.ore,
+                economy.capacity,
+            })
+        else
+            print(&buffer, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{
+                industry.workers,
+                industry.factory_ore,
+                industry.made,
+                industry.goods,
+                economy.capacity,
+            });
+        s.text(stock, top[0], top[1] + 19, .{ .size = 9, .@"align" = .center });
+        if (active) {
+            s.drawWorkplaceProgress(industry, mine, top, half);
+        } else {
+            const status = workplaceStatus(industry, mine);
+            const status_style: TextStyle = .{ .size = 9, .color = muted, .@"align" = .center };
+            s.text(status, top[0], top[1] + 36, status_style);
         }
+    }
+
+    /// The running job on a workplace board, with a bar and the seconds it has left.
+    fn drawWorkplaceProgress(
+        s: *Scene,
+        industry: economy.Economy,
+        mine: bool,
+        top: Vec2,
+        half: f32,
+    ) void {
+        const x = top[0];
+        const y = top[1];
+        const color = if (mine) amber else mint;
+        const duration: f32 = if (mine) economy.mine_seconds else economy.factory_seconds;
+        const elapsed = if (mine) industry.mining_time else industry.factory_time;
+        const seconds_left: u8 = @intFromFloat(@ceil(duration - elapsed));
+        var buffer: [figure_len_max + "s".len]u8 = undefined;
+        const remaining = print(&buffer, "{d}s", .{seconds_left});
+        const action = if (mine) "Mining" else "Making goods";
+        const style: TextStyle = .{ .size = 9, .bold = true, .color = color };
+        const left = x - half + 14;
+        const start = left + textWidth(action, style) + 12;
+        const width = x + half - 46 - start;
+        s.text(action, left, y + 36, style);
+        s.text(remaining, x + half - 34, y + 36, style);
+        s.box(.{ start + width / 2, y + 40 }, .{ 1, 0 }, width / 2, 3, border);
+        const progress = width * elapsed / duration;
+        s.box(.{ start + progress / 2, y + 40 }, .{ 1, 0 }, progress / 2, 3, color);
+    }
+
+    /// Why an idle workplace is waiting.
+    fn workplaceStatus(industry: economy.Economy, mine: bool) []const u8 {
+        const stock_full = if (mine)
+            industry.ore == economy.capacity
+        else
+            industry.goods == economy.capacity;
+        if (stock_full) return "Stock full";
+        if (mine or industry.workers == 0) return "Needs worker";
+        return "Needs ore";
+    }
+
+    /// What a city sends out and has received, under its name.
+    fn drawGoodsReceived(s: *Scene, st: *const sim.Station) void {
+        assert(st.shape.city());
+        var buffer: [message_len_max]u8 = undefined;
         const city = print(&buffer, "Workers out  /  {d} goods in", .{st.goods_received});
-        s.text(city, x, st.pos[1] + 56, .{
+        s.text(city, st.pos[0], st.pos[1] + 56, .{
             .size = 8,
             .color = if (st.goods_received > 0) mint else muted,
             .@"align" = .center,
             .halo = true,
         });
+    }
 
-        // Waiting passengers stand on a platform board above the station.
+    /// Waiting passengers stand on a platform board above the station.
+    fn drawQueueBoard(s: *Scene, st: *const sim.Station) void {
+        assert(st.shape.city());
         const n = st.waiting.len;
         if (n == 0) return;
-        const cols = @min(n, 6);
-        const rows = (n + 5) / 6;
-        const half_len = 7 + @as(f32, @floatFromInt(cols)) * 7.5;
-        const half_height = 3.5 + @as(f32, @floatFromInt(rows)) * 7.5;
-        const center = st.pos - Vec2{ 0, r + 16 + half_height };
+        assert(n <= sim.station_capacity);
+        const half_size = queueBoardHalfSize(n);
+        const half_len = half_size[0];
+        const half_height = half_size[1];
+        const center = st.pos - Vec2{ 0, station_size + 16 + half_height };
         const edge = if (n >= sim.station_capacity - 1) coral else if (n >= 8) amber else border;
         s.roundRect(center, .{ 1, 0 }, half_len + 1.5, half_height + 1.5, 7, edge);
         s.roundRect(center, .{ 1, 0 }, half_len, half_height, 6, panel);
+        const first = center - Vec2{ half_len - 14.5, half_height - 11 };
         for (st.waiting.slice(), 0..) |dest, k| {
-            const col: f32 = @floatFromInt(k % 6);
-            const row: f32 = @floatFromInt(k / 6);
-            const first = center - Vec2{ half_len - 14.5, half_height - 11 };
-            s.shape(dest, first + Vec2{ col * 15, row * 15 }, 5, white);
+            const col: f32 = @floatFromInt(k % queue_columns);
+            const row: f32 = @floatFromInt(k / queue_columns);
+            s.shape(dest, first + Vec2{ col * queue_pitch, row * queue_pitch }, 5, white);
         }
     }
 
@@ -785,10 +903,12 @@ pub const Scene = struct {
         s.roundRect(pose.pos, front, 32, 14, 6.5, if (parked) amber else white);
         s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, if (parked) border else color);
         s.box(pose.pos + front * splat(23.5), front, 1.8, 9, casing);
-        // Riders sit in two rows of three behind the cab, in the shape of where they are going.
+        // Riders sit in two rows behind the cab, in the shape of where they are going.
         for (t.riders.slice(), 0..) |dest, k| {
-            const along = -16 + @as(f32, @floatFromInt(k % 3)) * 12;
-            const side: f32 = if (k < 3) -4.6 else 4.6;
+            const row = k / rider_columns;
+            assert(row < rider_rows);
+            const along = -16 + @as(f32, @floatFromInt(k % rider_columns)) * rider_pitch;
+            const side: f32 = if (row == 0) -4.6 else 4.6;
             s.shape(dest, pose.pos + front * splat(along) + across * splat(side), 4, background);
         }
         if (t.wagon.count() > 0) {

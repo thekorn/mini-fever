@@ -21,7 +21,7 @@ const panel = @import("panel.zig");
 const Music = @import("Music.zig");
 
 var player = @import("Player.zig"){};
-var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
+var vertex_storage: [board_view.vertex_count_max]scene.Vertex = undefined;
 /// Wheel steps the scroll callback collected since a frame last took them.
 var scroll_steps: f32 = 0;
 var quitting = std.atomic.Value(bool).init(false);
@@ -39,19 +39,15 @@ fn onScroll(_: ?*c.GLFWwindow, _: f64, y_steps: f64) callconv(.c) void {
     scroll_steps += @floatCast(y_steps);
 }
 
+/// Native startup: opens the window, renderer, audio, and debug socket, then hands them to the
+/// frame loop. Each is released here in reverse order once the loop ends.
 pub fn main(init: std.process.Init.Minimal) !void {
     if (c.glfwInit() != c.GLFW_TRUE) return error.GlfwInitFailed;
     defer c.glfwTerminate();
     if (c.glfwVulkanSupported() != c.GLFW_TRUE) return error.VulkanNotSupported;
 
-    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
-    const window = c.glfwCreateWindow(1280, 720, "mini fever", null, null) orelse
-        return error.WindowCreationFailed;
+    const window = try createWindow();
     defer c.glfwDestroyWindow(window);
-    // Report a press even when the button is released again before the next poll.
-    c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
-    c.glfwSetInputMode(window, c.GLFW_STICKY_KEYS, c.GLFW_TRUE);
-    _ = c.glfwSetScrollCallback(window, onScroll);
 
     var renderer = try Renderer.init(window);
     defer renderer.deinit();
@@ -61,37 +57,79 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (!audio.init(&player)) std.log.warn("Audio unavailable, continuing without music", .{});
     defer audio.deinit();
 
-    // Leave cleanup to the game loop so terminal exits also remove the socket.
+    installExitHandlers();
+
+    const debug_setting = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
+    var server: ?Server = if (std.mem.eql(u8, debug_setting, "0")) null else try Server.init();
+    defer if (server) |*debug_server| debug_server.deinit();
+
+    var game: Game = .{ .world = undefined };
+    game.world.init(c.glfwGetTimerValue());
+    var live = Live{ .dir = init.environ.getPosix("MINI_FEVER_LIVE") orelse "" };
+    defer live.close();
+    const hand_cursor = c.glfwCreateStandardCursor(c.GLFW_POINTING_HAND_CURSOR);
+    defer c.glfwDestroyCursor(hand_cursor);
+
+    try run(.{
+        .window = window,
+        .renderer = &renderer,
+        .server = if (server) |*debug_server| debug_server else null,
+        .music = &music,
+        .live = &live,
+        .hand_cursor = hand_cursor,
+    }, &game);
+}
+
+fn createWindow() !*c.GLFWwindow {
+    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
+    const window = c.glfwCreateWindow(1280, 720, "mini fever", null, null) orelse
+        return error.WindowCreationFailed;
+    // Report a press even when the button is released again before the next poll.
+    c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
+    c.glfwSetInputMode(window, c.GLFW_STICKY_KEYS, c.GLFW_TRUE);
+    _ = c.glfwSetScrollCallback(window, onScroll);
+    return window;
+}
+
+/// Signals only ask the loop to stop, leaving cleanup to `main` so terminal exits also remove
+/// the socket.
+fn installExitHandlers() void {
     const action: std.posix.Sigaction = .{
         .handler = .{ .handler = requestExit },
         .mask = std.posix.sigemptyset(),
         .flags = 0,
     };
     for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |sig| std.posix.sigaction(sig, &action, null);
+}
 
-    const debug_setting = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
-    var server: ?Server = if (std.mem.eql(u8, debug_setting, "0")) null else try Server.init();
-    defer if (server) |*debug_server| debug_server.deinit();
+/// What the frame loop drives. `main` creates and releases all of it.
+const Native = struct {
+    window: *c.GLFWwindow,
+    renderer: *Renderer,
+    server: ?*Server,
+    music: *Music,
+    live: *Live,
+    hand_cursor: ?*c.GLFWcursor,
+};
 
-    var game = Game{ .world = sim.World.init(c.glfwGetTimerValue()) };
+/// Runs frames until the window closes, Escape is pressed, a signal arrives, or the debug
+/// client quits.
+fn run(native: Native, game: *Game) !void {
+    const window = native.window;
     var playing = false;
-    var live = Live{ .dir = init.environ.getPosix("MINI_FEVER_LIVE") orelse "" };
-    defer live.close();
     var controls_held = ControlsHeld{};
     var score_shown: ?Score = null;
     var title_ui = ui.Ui{};
-    const hand_cursor = c.glfwCreateStandardCursor(c.GLFW_POINTING_HAND_CURSOR);
-    defer c.glfwDestroyCursor(hand_cursor);
     var last_time_s = c.glfwGetTime();
 
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
-        if (server) |*debug_server| {
-            if (debug_server.poll(&game.world, &game.paused, &playing, &music)) {
+        if (native.server) |debug_server| {
+            if (debug_server.poll(&game.world, &game.paused, &playing, native.music)) {
                 c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
             }
         }
-        defer player.target.store(music.gain(), .monotonic);
+        defer player.target.store(native.music.gain(), .monotonic);
         const now_s = c.glfwGetTime();
         const dt_s: f32 = @floatCast(@min(now_s - last_time_s, frame_dt_s_max));
         last_time_s = now_s;
@@ -101,44 +139,57 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) {
             c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         }
-        if (!playing) {
+        if (playing) {
+            try playFrame(native, game, &score_shown, .{
+                .controls = controls,
+                .now_s = now_s,
+                .dt_s = dt_s,
+            });
+        } else {
             scroll_steps = 0;
-            playing = try drawTitle(window, &renderer, &title_ui, hand_cursor, .{
+            playing = try drawTitle(window, native.renderer, &title_ui, native.hand_cursor, .{
                 .left = controls.buttons.get(.left),
                 .now_s = now_s,
             });
-            continue;
         }
-
-        // Input: the panel claims the pointer first, then the map takes gestures and keys.
-        try renderer.ensurePanel();
-        const pointer = boardPointer(window);
-        const panel_captured = panel.frame(pointer.header_bottom, &game.world, &music);
-        const pointing = game.applyInput(.{
-            .controls = controls,
-            .pointer = pointer.position,
-            .over_map = !panel_captured and scene.overMap(pointer.position),
-            .scroll_steps = scroll_steps,
-            .now_s = now_s,
-            .dt_s = dt_s,
-        });
-        scroll_steps = 0;
-
-        // Simulation.
-        if (!game.paused) game.world.update(dt_s);
-        showScore(window, &score_shown, &game.world);
-
-        // Drawing.
-        if (live.dir.len != 0) live.poll();
-        var view = frame.Frame{
-            .world = &game.world,
-            .camera = game.camera,
-            .ui = game.overlay(pointing),
-            .vertices = &vertex_storage,
-        };
-        const vertex_count = live.draw(&view);
-        try renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
     }
+}
+
+/// One frame on the map: input, simulation, then drawing.
+fn playFrame(
+    native: Native,
+    game: *Game,
+    score_shown: *?Score,
+    input: struct { controls: Controls, now_s: f64, dt_s: f32 },
+) !void {
+    // Input: the panel claims the pointer first, then the map takes gestures and keys.
+    try native.renderer.ensurePanel();
+    const pointer = boardPointer(native.window);
+    const panel_captured = panel.frame(pointer.header_bottom, &game.world, native.music);
+    const pointing = game.applyInput(.{
+        .controls = input.controls,
+        .pointer = pointer.position,
+        .over_map = !panel_captured and scene.overMap(pointer.position),
+        .scroll_steps = scroll_steps,
+        .now_s = input.now_s,
+        .dt_s = input.dt_s,
+    });
+    scroll_steps = 0;
+
+    // Simulation.
+    if (!game.paused) game.world.update(input.dt_s);
+    showScore(native.window, score_shown, &game.world);
+
+    // Drawing.
+    if (native.live.dir.len != 0) native.live.poll();
+    var view = frame.Frame{
+        .world = &game.world,
+        .camera = game.camera,
+        .ui = game.overlay(pointing),
+        .vertices = &vertex_storage,
+    };
+    const vertex_count = native.live.draw(&view);
+    try native.renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
 }
 
 /// The state of one game on the map. A restart resets all of it except the pause.
@@ -183,6 +234,8 @@ const Game = struct {
         // Choose the gesture once, so passing over a station never steals a pan.
         // The line controls act on one line at a time. Keep it for the length of a drag.
         if (controls.commands.get(.next_line) == .pressed and gesture.drag_from == null) {
+            // Tab flips between the two lines.
+            comptime assert(sim.max_services == 2);
             game.world.selected = 1 - game.world.selected;
         }
         if (input.over_map and left == .pressed and gesture.pan_from == null) {
@@ -267,7 +320,7 @@ const Game = struct {
     }
 
     fn restart(game: *Game, seed: u64) void {
-        game.world = sim.World.init(seed);
+        game.world.init(seed);
         game.camera = .{};
         game.gesture = .{};
         game.notice.clear();

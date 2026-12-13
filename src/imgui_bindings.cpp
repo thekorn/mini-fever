@@ -24,6 +24,20 @@ void guiSetStyle(GuiStyle s) {
     style.Colors[ImGuiCol_TitleBgCollapsed] = rgba(s.titleCollapsed);
 }
 
+// The Vulkan backend reports failed calls only through CheckVkResultFn and otherwise carries
+// on, so each step that must succeed clears this, runs, and then reads it.
+static VkResult vulkanError = VK_SUCCESS;
+static void recordVulkanResult(VkResult result) {
+    if (result < 0 && vulkanError == VK_SUCCESS) vulkanError = result;
+}
+static ImGui_ImplVulkan_PipelineInfo pipelineInfo(VkSampleCountFlagBits samples,
+                                                  const VkPipelineRenderingCreateInfo *rendering) {
+    ImGui_ImplVulkan_PipelineInfo info{};
+    info.MSAASamples = samples;
+    info.PipelineRenderingCreateInfo = *rendering;
+    return info;
+}
+
 bool guiGlfwInit(GLFWwindow *window, bool installCallbacks) {
     return ImGui_ImplGlfw_InitForVulkan(window, installCallbacks);
 }
@@ -41,9 +55,22 @@ bool guiVulkanInit(uint32_t apiVersion, VkInstance instance, VkPhysicalDevice ph
     // The backend rotates vertex buffers by frame, independently of swapchain image order.
     info.MinImageCount = info.ImageCount = frames;
     info.UseDynamicRendering = true;
-    info.PipelineInfoMain.MSAASamples = samples;
-    info.PipelineInfoMain.PipelineRenderingCreateInfo = *rendering;
-    return ImGui_ImplVulkan_Init(&info);
+    info.PipelineInfoMain = pipelineInfo(samples, rendering);
+    info.CheckVkResultFn = recordVulkanResult;
+    vulkanError = VK_SUCCESS;
+    if (!ImGui_ImplVulkan_Init(&info)) return false;
+    if (vulkanError == VK_SUCCESS) return true;
+    // A failed pipeline is VK_NULL_HANDLE, so shutting down destroys only what exists.
+    ImGui_ImplVulkan_Shutdown();
+    return false;
+}
+// Replaces the pipeline when the swapchain format changes; a failure leaves it null.
+bool guiVulkanCreateMainPipeline(VkSampleCountFlagBits samples,
+                                 const VkPipelineRenderingCreateInfo *rendering) {
+    ImGui_ImplVulkan_PipelineInfo info = pipelineInfo(samples, rendering);
+    vulkanError = VK_SUCCESS;
+    ImGui_ImplVulkan_CreateMainPipeline(&info);
+    return vulkanError == VK_SUCCESS;
 }
 
 void guiVulkanNewFrame() { ImGui_ImplVulkan_NewFrame(); }

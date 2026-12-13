@@ -23,6 +23,8 @@ bool guiGlfwInit(GLFWwindow *window, bool installCallbacks);
 bool guiVulkanInit(uint32_t apiVersion, VkInstance instance, VkPhysicalDevice physical, VkDevice device,
                    uint32_t family, VkQueue queue, uint32_t frames, VkSampleCountFlagBits samples,
                    const VkPipelineRenderingCreateInfo *rendering);
+bool guiVulkanCreateMainPipeline(VkSampleCountFlagBits samples,
+                                 const VkPipelineRenderingCreateInfo *rendering);
 void guiVulkanNewFrame(void);
 void guiGlfwNewFrame(void);
 void guiNewFrame(void);

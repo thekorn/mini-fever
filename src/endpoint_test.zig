@@ -9,18 +9,18 @@ fn equalShapes(expected: []const sim.Shape, actual: []const sim.Shape) !void {
     try std.testing.expectEqualSlices(sim.Shape, expected, actual);
 }
 
-fn setup() sim.World {
-    var w = sim.World.init(1);
+fn setup(w: *sim.World) void {
+    w.init(1);
     for (w.stationSlice()) |*s| s.spawn_timer = std.math.inf(f32);
     w.stations[0].pos = .{ 0, 0 };
     w.stations[1].pos = .{ 404, 0 };
     w.stations[2].pos = .{ 804, 0 };
     w.stations[5].pos = .{ 404, 704 };
-    return w;
 }
 
 test "a move buys only the replacement leg and ordinary dragging still extends" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     const s = &w.services[0];
     try expect(!endpoint.move(&w, s, 0, 1));
     try expect(w.connect(0, 1));
@@ -40,7 +40,8 @@ test "a move buys only the replacement leg and ordinary dragging still extends" 
 }
 
 test "invalid and unaffordable edits leave service, money and riders untouched" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     const s = &w.services[0];
     try expect(w.connect(0, 1));
     try expect(w.connect(1, 2));
@@ -61,7 +62,8 @@ test "invalid and unaffordable edits leave service, money and riders untouched" 
 }
 
 test "a stopped train moves platforms without touching queues, riders or cargo" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     const s = &w.services[0];
     const t = &s.trains[0];
     try expect(w.connect(0, 1));
@@ -85,7 +87,8 @@ test "a stopped train moves platforms without touching queues, riders or cargo" 
 }
 
 test "both directions keep progress on a moving two-stop line" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     const s = &w.services[0];
     try expect(w.connect(0, 1));
     try expect(w.addTrain());
@@ -107,7 +110,8 @@ test "both directions keep progress on a moving two-stop line" {
 }
 
 test "moving the first stop leaves trains on retained track in place" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     try expect(w.connect(1, 2));
     w.update(0.81);
     w.update(1);
@@ -123,7 +127,8 @@ test "moving the first stop leaves trains on retained track in place" {
 }
 
 test "an end can move along the other line, taking the interchange with it" {
-    var w = setup();
+    var w: sim.World = undefined;
+    setup(&w);
     try expect(w.connect(0, 1));
     const first = &w.services[0];
     w.selected = 1;
@@ -141,4 +146,35 @@ test "an end can move along the other line, taking the interchange with it" {
     try std.testing.expectEqualSlices(usize, &.{ 5, 1, 2 }, w.services[1].line.?.stopSlice());
     try equal(5, network.interchange(&w));
     try equal(pose.pos, w.trainPose(0).?.pos);
+}
+
+// Only an edit that cuts a town off drops the transfers bound for it at a workplace, keeping the
+// rest in order. Towns keep their riders until a new one needs the place, as before.
+test "moving an end drops only cut-off transfers at the factory, once and in order" {
+    var w: sim.World = undefined;
+    setup(&w);
+    w.balance = 100000;
+    w.stations[4].pos = .{ 404, 404 };
+    try expect(w.connect(0, 4));
+    w.selected = 1;
+    try expect(w.connect(4, 1));
+    try expect(w.connect(1, 2));
+    const factory = &w.stations[4].waiting;
+    const queue = [_]sim.Shape{ .triangle, .circle, .triangle, .circle, .square };
+    for (queue) |dest| factory.push(dest);
+    w.stations[0].waiting.push(.triangle);
+    const s = &w.services[1];
+    // Station 6 is another triangle town, so every transfer can still get there.
+    try expect(endpoint.move(&w, s, 2, 6));
+    try equal(0, w.missed);
+    try equalShapes(&queue, factory.slice());
+    // Station 5 is a square town, so the triangles give up.
+    try expect(endpoint.move(&w, s, 6, 5));
+    try equal(2, w.missed);
+    try equalShapes(&.{ .circle, .circle, .square }, factory.slice());
+    try equalShapes(&.{.triangle}, w.stations[0].waiting.slice());
+    w.selected = 0;
+    w.disconnect();
+    try equal(4, w.missed);
+    try equalShapes(&.{.square}, factory.slice());
 }

@@ -19,12 +19,12 @@ pub const Plan = struct {
     pub fn init(
         stations: []const sim.Station,
         line: *const sim.Line,
-        other: ?sim.Line,
+        other: ?*const sim.Line,
         train: *const sim.Train,
         ahead: Shapes,
     ) Plan {
         var plan: Plan = .{ .board = ahead };
-        const connection = &(other orelse return plan);
+        const connection = other orelse return plan;
         // Wait for the direct train even if it is going the other way right now.
         const indirect = cities(stations, connection).differenceWith(cities(stations, line));
         for (line.stopSlice(), 0..) |station, i| {

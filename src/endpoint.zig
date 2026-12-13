@@ -29,6 +29,7 @@ pub fn move(w: *sim.World, s: *sim.Service, from: usize, to: usize) bool {
     line.rebuild(w.stationSlice());
 
     for (s.trains[0..s.train_count]) |*t| relocate(t, &old, line, end);
+    w.dropStrandedTransfers();
     return true;
 }
 

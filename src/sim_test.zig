@@ -19,20 +19,18 @@ const platform_gap = sim.platform_gap;
 const max_trains = sim.max_trains;
 
 // Prices, travel times and platform directions in the line tests use known distances.
-fn fixedWorld() World {
-    var w = World.init(1);
+fn fixedWorld(w: *World) void {
+    w.init(1);
     w.stations[0].pos = .{ 300, 520 };
     w.stations[1].pos = .{ 980, 230 };
     w.stations[2].pos = .{ 1150, 180 };
     w.stations[3].pos = .{ 155, 320 };
     w.stations[4].pos = .{ 480, 180 };
-    return w;
 }
 
-fn quietWorld() World {
-    var w = fixedWorld();
+fn quietWorld(w: *World) void {
+    fixedWorld(w);
     for (w.stationSlice()) |*s| s.spawn_timer = std.math.inf(f32);
-    return w;
 }
 
 fn run(w: *World, seconds: f32) void {
@@ -84,19 +82,24 @@ fn expectSameStops(a: *const World, b: *const World) !void {
 // One region fewer must give the fallback map, and it must play like a generated one.
 test "a seed whose regions keep failing falls back to a fixed playable map" {
     const seed = 9744;
-    const ordinary = World.init(seed);
+    var ordinary: World = undefined;
+    ordinary.init(seed);
     try std.testing.expect(ordinary.terrain.river_count + ordinary.terrain.hill_count > 0);
-    const exact = World.initBounded(seed, 24);
+    var exact: World = undefined;
+    exact.initBounded(seed, 24);
     try std.testing.expectEqualSlices(bool, &ordinary.terrain.water, &exact.terrain.water);
     try expectSameStops(&ordinary, &exact);
 
-    const fallback = World.initBounded(seed, 23);
-    const replay = World.initBounded(seed, 23);
+    var fallback: World = undefined;
+    fallback.initBounded(seed, 23);
+    var replay: World = undefined;
+    replay.initBounded(seed, 23);
     try std.testing.expectEqual(seed, fallback.seed);
     try expectSameStops(&fallback, &replay);
     try std.testing.expect(length(fallback.stations[0].pos - ordinary.stations[0].pos) > 0);
     // The layout is fixed and dry, while the seed still varies when riders appear.
-    const other = World.initBounded(seed + 1, 0);
+    var other: World = undefined;
+    other.initBounded(seed + 1, 0);
     for (fallback.stations, other.stations) |first, second| {
         try std.testing.expectEqual(first.pos, second.pos);
     }
@@ -118,9 +121,12 @@ test "a seed whose regions keep failing falls back to a fixed playable map" {
 }
 
 test "a seed reproduces the region and changing it moves the district and outlying stops" {
-    const a = World.init(42);
-    const replay = World.init(a.seed);
-    const b = World.init(43);
+    var a: World = undefined;
+    a.init(42);
+    var replay: World = undefined;
+    replay.init(a.seed);
+    var b: World = undefined;
+    b.init(43);
     try std.testing.expectEqualSlices(bool, &a.terrain.water, &replay.terrain.water);
     try std.testing.expect(!std.mem.eql(bool, &a.terrain.water, &b.terrain.water));
     try std.testing.expectEqual(a.terrain.river_count, replay.terrain.river_count);
@@ -140,7 +146,8 @@ test "a seed reproduces the region and changing it moves the district and outlyi
 // a placement attempt that failed. Every block has to clear the corridors between those stations.
 test "town blocks keep clear of every corridor between the placed stations" {
     for (0..20) |seed| {
-        const w = World.init(seed);
+        var w: World = undefined;
+        w.init(seed);
         const stations = w.stations[0..w.station_count];
         try std.testing.expectEqual(w.station_count, w.town.station_count);
         var blocks: usize = 0;
@@ -168,7 +175,8 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
     var many_rivers: usize = 0;
     for (0..1000) |seed| {
         errdefer std.debug.print("world seed {d}\n", .{seed});
-        var w = World.init(seed);
+        var w: World = undefined;
+        w.init(seed);
         const water = &w.terrain.water;
         var west: usize = 0;
         var east: usize = 0;
@@ -194,7 +202,8 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
 }
 
 test "budget charges the bent leg and first train together, then only new track" {
-    var w = fixedWorld();
+    var w: World = undefined;
+    fixedWorld(&w);
     // 390 straight units and 290 diagonal steps, rounded up once.
     const opening = 801 + train_price;
     try std.testing.expectEqual(opening, w.connectionCost(0, 1));
@@ -231,7 +240,8 @@ test "budget charges the bent leg and first train together, then only new track"
 }
 
 test "towns wait for service and the line can reach them all" {
-    var w = World.init(7);
+    var w: World = undefined;
+    w.init(7);
     w.balance = 30000;
     run(&w, 60);
     try std.testing.expectEqual(0, w.missed);
@@ -246,7 +256,8 @@ test "towns wait for service and the line can reach them all" {
 }
 
 test "workers, ore and goods share a line with a full passenger train" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
     try std.testing.expect(w.connect(0, 3));
     try std.testing.expect(w.connect(3, 4));
@@ -282,7 +293,8 @@ test "a ready-only line leaves the factory without its crate and delivers riders
     var crates: [2]u32 = undefined;
     const policies = [_]@import("freight.zig").Policy{ .wait, .ready_only };
     for (policies, &arrived, &crates) |policy, *at, *goods| {
-        var w = quietWorld();
+        var w: World = undefined;
+        quietWorld(&w);
         for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
         try std.testing.expect(w.connect(0, 3) and w.connect(3, 4) and w.connect(4, 1));
         w.services[0].freight = policy;
@@ -311,7 +323,8 @@ test "a ready-only line leaves the factory without its crate and delivers riders
 }
 
 test "a mine fills up until the factory joins, even with three trains" {
-    var w = World.init(9);
+    var w: World = undefined;
+    w.init(9);
     w.addBudget();
     try std.testing.expectEqual(starting_budget + 1000, w.balance);
     try std.testing.expect(w.connect(3, 0));
@@ -347,7 +360,8 @@ test "routes use only horizontal, vertical, and diagonal segments" {
 }
 
 test "the train carries everyone both ways, over several trips when it is full" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     for (0..8) |_| w.stations[0].waiting.push(.square);
     for (0..2) |_| w.stations[1].waiting.push(.circle);
     try std.testing.expect(w.connect(0, 1));
@@ -365,7 +379,8 @@ test "the train carries everyone both ways, over several trips when it is full" 
 }
 
 test "only one line, between two different stations" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     w.balance = 3000;
     try std.testing.expect(!w.connect(0, 0));
     try std.testing.expect(w.connect(1, 0));
@@ -375,7 +390,8 @@ test "only one line, between two different stations" {
 }
 
 test "riders want only towns the line reaches, and a full station turns them away" {
-    var w = World.init(7);
+    var w: World = undefined;
+    w.init(7);
     try std.testing.expect(w.connect(0, 1));
     // Nobody collects them.
     w.services[0].train_count = 0;
@@ -387,7 +403,8 @@ test "riders want only towns the line reaches, and a full station turns them awa
 }
 
 test "a rider whose town left the line gives up their place to a new one" {
-    var w = fixedWorld();
+    var w: World = undefined;
+    fixedWorld(&w);
     for (0..sim.station_capacity) |_| w.stations[0].waiting.push(.triangle);
     try std.testing.expect(w.connect(0, 1));
     w.services[0].train_count = 0;
@@ -407,7 +424,8 @@ test "a rider whose town left the line gives up their place to a new one" {
 
 test "riders bound for a town cut off by a moved line end get off and give up" {
     const endpoint = @import("endpoint.zig");
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     w.balance = 5000;
     try std.testing.expect(w.connect(0, 1) and w.connect(1, 2));
     const s = &w.services[0];
@@ -425,7 +443,8 @@ test "riders bound for a town cut off by a moved line end get off and give up" {
 }
 
 test "the line grows only from an end, to a station not yet on it" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     w.balance = 3000;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(!w.connect(1, 0));
@@ -451,7 +470,8 @@ fn samePoint(a: Vec2, b: Vec2) bool {
 }
 
 test "the train stops at a middle station and only takes passengers going its way" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     for ([_]Shape{ .triangle, .square }) |dest| w.stations[0].waiting.push(dest);
     for ([_]Shape{ .circle, .triangle }) |dest| w.stations[1].waiting.push(dest);
     try std.testing.expect(w.connect(0, 1));
@@ -485,7 +505,8 @@ test "the train stops at a middle station and only takes passengers going its wa
 }
 
 test "the player adds trains up to the limit, each starting in the biggest gap" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     w.balance = 4000;
     try std.testing.expect(!w.addTrain());
     try std.testing.expect(w.connect(0, 1));
@@ -516,7 +537,8 @@ test "the player adds trains up to the limit, each starting in the biggest gap" 
 }
 
 test "trains that start together spread out around the line" {
-    var w = fixedWorld();
+    var w: World = undefined;
+    fixedWorld(&w);
     w.balance = 3000;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
@@ -556,7 +578,8 @@ fn runUntil(w: *World, comptime done: fn (*const World) bool) !void {
 }
 
 test "station selection includes the radius but excludes points just outside" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     const p = w.stations[1].pos + Vec2{ -3, 4 };
     try std.testing.expectEqual(@as(?usize, 1), w.stationAt(p, 5));
     try std.testing.expectEqual(null, w.stationAt(p, 4.99));
@@ -571,7 +594,8 @@ test "line selection measures distance to the diagonal and stops at the endpoint
 }
 
 test "boarding takes the oldest matching passenger and preserves the remaining queue" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     const queue = &w.stations[0].waiting;
     for ([_]Shape{ .triangle, .square, .triangle, .square }) |dest| queue.push(dest);
     try std.testing.expect(w.connect(0, 1));
@@ -583,7 +607,8 @@ test "boarding takes the oldest matching passenger and preserves the remaining q
 }
 
 test "removing a reverse line counts only riders once and leaves the queue for the next train" {
-    var w = quietWorld();
+    var w: World = undefined;
+    quietWorld(&w);
     w.balance = 3000;
     w.stations[1].waiting.push(.circle);
     w.stations[1].waiting.push(.circle);

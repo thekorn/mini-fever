@@ -35,6 +35,8 @@ pub fn main(init: std.process.Init) !void {
     var fail: usize = 0;
     var skip: usize = 0;
     var leak: usize = 0;
+    // Unnamed tests such as tests.test_0 bypass the filter, so they cannot show a match.
+    var named_run_count: u32 = 0;
 
     Printer.fmt("\r\x1b[0K", .{}); // beginning of line and clear to end of line
 
@@ -69,6 +71,7 @@ pub fn main(init: std.process.Init) !void {
                 continue;
             }
         }
+        if (!is_unnamed_test) named_run_count += 1;
 
         const friendly_name = blk: {
             const name = t.name;
@@ -142,6 +145,13 @@ pub fn main(init: std.process.Init) !void {
                 Printer.status(.fail, "\nteardown \"{s}\" failed: {}\n", .{ t.name, err });
                 return err;
             };
+        }
+    }
+
+    if (env.filter) |f| {
+        if (named_run_count == 0) {
+            Printer.status(.fail, "\nTEST_FILTER \"{s}\" matched no named tests\n", .{f});
+            std.process.exit(1);
         }
     }
 

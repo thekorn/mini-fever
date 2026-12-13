@@ -22,7 +22,8 @@ pub fn play(w: *World, seconds: f32) void {
 test "the suggested opening still carries riders after fifteen minutes" {
     for (1..11) |seed| {
         errdefer std.debug.print("world seed {d}\n", .{seed});
-        var w = World.init(seed);
+        var w: World = undefined;
+        w.init(seed);
         try std.testing.expect(open(&w));
         play(&w, 600);
         const earlier = w.delivered;
@@ -47,7 +48,8 @@ fn buyForEitherLine(w: *World) void {
 test "a second line to Highmoor carries more riders and its trains keep running" {
     for (1..11) |seed| {
         errdefer std.debug.print("world seed {d}\n", .{seed});
-        var w = World.init(seed);
+        var w: World = undefined;
+        w.init(seed);
         try std.testing.expect(open(&w));
         // T2 Millbank to Highmoor, opened as soon as the balance allows. Riders between
         // Highmoor and Pine End have to change at Millbank.

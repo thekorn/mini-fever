@@ -42,6 +42,12 @@ pub fn init(r: *const Renderer, frames: u32, rendering: c.VkPipelineRenderingCre
     if (!vulkan_ready) return error.PanelInitFailed;
 }
 
+/// Rebuilds the overlay pipeline for a new swapchain format. After a failure the overlay
+/// must not render again; deinit still releases it.
+pub fn setRendering(r: *const Renderer, rendering: c.VkPipelineRenderingCreateInfo) !void {
+    if (!c.guiVulkanCreateMainPipeline(r.samples, &rendering)) return error.PanelPipelineFailed;
+}
+
 pub fn deinit() void {
     c.guiVulkanShutdown();
     c.guiGlfwShutdown();

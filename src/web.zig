@@ -14,7 +14,7 @@ const controls = @import("ui.zig");
 /// How long a rejected purchase stays on screen, unless the balance covers it sooner.
 const notice_duration_s = 3;
 
-var vertices: [1 << 18]scene.Vertex = undefined;
+var vertices: [board.vertex_count_max]scene.Vertex = undefined;
 var world: sim.World = undefined;
 var camera: scene.Camera = .{};
 var overlay: scene.Ui = .{
@@ -60,7 +60,7 @@ export fn titleFrame(time: f32, x: f32, y: f32, press_edge: bool, release_edge: 
 }
 
 export fn start(seed: u32) void {
-    world = sim.World.init(seed);
+    world.init(seed);
     camera = .{};
     cancel();
     overlay.rejected_cost = null;

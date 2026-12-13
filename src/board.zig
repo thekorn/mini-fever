@@ -1,10 +1,24 @@
 //! Shared by map input, scene drawing and the renderer. Fixed for a live session.
 const std = @import("std");
+const assert = std.debug.assert;
 const sim = @import("sim.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
 pub const Vertex = extern struct { pos: [3]f32, color: [4]f32 };
+
+/// Shared by the native, Vulkan and browser buffers. A stress sweep with full trains, queues
+/// and four payments per station peaked near 404,000 vertices. The next power of two leaves
+/// room for denser maps, and scene_test.zig checks that stress frames leave an eighth free.
+pub const vertex_count_max = 1 << 19;
+
+comptime {
+    // Draw calls take a 32-bit vertex count.
+    assert(vertex_count_max <= std.math.maxInt(u32));
+    // Each copy, the static array and the mapped buffer, stays within 16 MiB.
+    assert(vertex_count_max * @sizeOf(Vertex) <= 16 << 20);
+}
+
 pub const Color = [4]f32;
 pub const pick_radius = 34;
 pub const top_bar = 56;

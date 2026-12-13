@@ -37,7 +37,8 @@ test "an unpaid train can reach either end and only owes one bill after waiting"
 }
 
 test "retirement loses only this train's riders and keeps the rest in order" {
-    var w = sim.World.init(1);
+    var w: sim.World = undefined;
+    w.init(1);
     var s: sim.Service = .{
         .trains = .{ .{ .stop = 2 }, .{ .stop = 0 }, .{ .stop = 1 } },
         .train_count = 3,
@@ -57,7 +58,8 @@ test "retirement loses only this train's riders and keeps the rest in order" {
 }
 
 test "a quiet train waits at the platform and restarts when its minute is paid" {
-    var w = sim.World.init(1);
+    var w: sim.World = undefined;
+    w.init(1);
     for (w.stationSlice()) |*station| station.spawn_timer = std.math.inf(f32);
     try std.testing.expect(w.connect(0, 1));
     w.balance = 69;
@@ -75,7 +77,8 @@ test "a quiet train waits at the platform and restarts when its minute is paid" 
 
 test "the README opening buys a full fleet without parking for ten minutes" {
     for (1..31) |seed| {
-        var w = sim.World.init(seed);
+        var w: sim.World = undefined;
+        w.init(seed);
         try std.testing.expect(w.connect(0, 3));
         try std.testing.expect(w.connect(3, 4));
         try std.testing.expect(w.connect(4, 1));

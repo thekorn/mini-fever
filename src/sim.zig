@@ -391,37 +391,41 @@ pub const World = struct {
     missed: u32 = 0,
     elapsed: f32 = 0,
 
-    pub fn init(seed: u64) World {
-        return initBounded(seed, regions_max);
+    /// Writes a new game into `w`, replacing all of its previous state. The world is too large
+    /// to return by value without a temporary copy, so it is always built in place.
+    pub fn init(w: *World, seed: u64) void {
+        w.initBounded(seed, regions_max);
     }
 
     /// Like `init`, but uses the fallback map after `region_count_max` generated regions.
     /// The same seed and bound always give the same world.
-    pub fn initBounded(seed: u64, region_count_max: u32) World {
+    pub fn initBounded(w: *World, seed: u64, region_count_max: u32) void {
         assert(region_count_max <= regions_max);
-        var w = generateRegion(seed, region_count_max) orelse initFallback(seed);
+        if (!w.initGenerated(seed, region_count_max)) w.initFallback(seed);
+        assert(w.seed == seed);
         assert(w.station_count == max_stations);
         w.town.layout(seed, w.stationSlice());
-        return w;
     }
 
-    fn generateRegion(seed: u64, region_count_max: u32) ?World {
+    /// Returns false, leaving `w` partly written, when no region within the bound fits.
+    fn initGenerated(w: *World, seed: u64, region_count_max: u32) bool {
         var generator = std.Random.DefaultPrng.init(seed);
         const random = generator.random();
         for (0..region_count_max) |_| {
-            var w: World = .{ .seed = seed, .terrain = .generate(random), .rng = .init(seed) };
+            // Reset every field so stops from a discarded region cannot leak into this one.
+            w.* = .{ .seed = seed, .terrain = .generate(random), .rng = .init(seed) };
             // Try different starting points before discarding a region with a tight shoreline.
             for (0..6) |_| {
-                if (w.placeStations(random)) return w;
+                if (w.placeStations(random)) return true;
             }
         }
-        return null;
+        return false;
     }
 
     /// A dry region without rivers or hills and with fixed stops, so a seed whose regions
     /// keep failing still starts a playable game. The seed still sets riders and scenery.
-    fn initFallback(seed: u64) World {
-        var w: World = .{
+    fn initFallback(w: *World, seed: u64) void {
+        w.* = .{
             .seed = seed,
             .terrain = .{ .water = @splat(false) },
             .rng = .init(seed),
@@ -437,7 +441,6 @@ pub const World = struct {
             };
         }
         w.station_count = max_stations;
-        return w;
     }
 
     fn placeStations(w: *World, random: std.Random) bool {
@@ -578,6 +581,22 @@ pub const World = struct {
         s.train_count = 0;
         s.line = null;
         s.assertValid();
+        w.dropStrandedTransfers();
+    }
+
+    /// Call after any edit that can shrink reach. Riders changing lines at a mine or factory
+    /// whose town is cut off give up at once: no rider spawns there to push them out as at a
+    /// town, so they would fill the queue for good. The rest keep their order.
+    pub fn dropStrandedTransfers(w: *World) void {
+        for (w.stations[0..w.station_count], 0..) |*station, index| {
+            if (station.shape.city()) continue;
+            const stranded = w.reach(index).complement();
+            for (0..station_capacity) |_| {
+                if (station.waiting.takeAny(stranded) == null) break;
+                w.missed += 1;
+            } else assert(station.waiting.len == 0);
+            for (station.waiting.slice()) |dest| assert(!stranded.contains(dest));
+        }
     }
 
     /// Adds a train to the selected line, up to `max_trains`. It waits at whichever platform,
@@ -839,7 +858,8 @@ pub const World = struct {
         const here = &w.stations[station];
         const ahead = w.shapesAhead(line, train.stop, train.dir);
         const other = &w.services[1 - service_index];
-        const plan = transfers.Plan.init(w.stationSlice(), line, other.line, train, ahead);
+        const other_line: ?*const Line = if (other.line) |*connection| connection else null;
+        const plan = transfers.Plan.init(w.stationSlice(), line, other_line, train, ahead);
         var unreachable_shapes = w.reach(station).complement();
         unreachable_shapes.remove(here.shape);
         while (train.board_timer >= board_interval) {

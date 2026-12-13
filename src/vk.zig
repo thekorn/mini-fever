@@ -5,12 +5,12 @@ const assert = std.debug.assert;
 const builtin = @import("builtin");
 const c = @import("c");
 const panel = @import("panel.zig");
-const Vertex = @import("scene.zig").Vertex;
+const board = @import("board.zig");
+const Vertex = board.Vertex;
 
 const log = std.log.scoped(.vk);
 
 const frames_in_flight = 2;
-pub const max_vertices = 1 << 18;
 const max_images = 8;
 /// Each shape is drawn at its own depth and the depth test rejects equal depths, so a
 /// translucent shape whose triangles overlap still blends only once.
@@ -25,6 +25,81 @@ const Attachment = struct {
 
 const vert_spv align(4) = @embedFile("flat.vert.spv").*;
 const frag_spv align(4) = @embedFile("flat.frag.spv").*;
+
+/// Pipeline configuration that never changes. Only the shader modules, sample count and
+/// attachment formats are chosen at run time, in createPipeline.
+const pipeline_state = struct {
+    const push_range: c.VkPushConstantRange = .{
+        .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT,
+        .size = 16,
+    };
+    const binding: c.VkVertexInputBindingDescription = .{
+        .stride = @sizeOf(Vertex),
+        .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX,
+    };
+    const attributes = [_]c.VkVertexInputAttributeDescription{ .{
+        .location = 0,
+        .format = c.VK_FORMAT_R32G32B32_SFLOAT,
+        .offset = @offsetOf(Vertex, "pos"),
+    }, .{
+        .location = 1,
+        .format = c.VK_FORMAT_R32G32B32A32_SFLOAT,
+        .offset = @offsetOf(Vertex, "color"),
+    } };
+    const vertex_input: c.VkPipelineVertexInputStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &binding,
+        .vertexAttributeDescriptionCount = attributes.len,
+        .pVertexAttributeDescriptions = &attributes,
+    };
+    const input_assembly: c.VkPipelineInputAssemblyStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = c.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+    };
+    const viewport: c.VkPipelineViewportStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount = 1,
+    };
+    const rasterization: c.VkPipelineRasterizationStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = c.VK_POLYGON_MODE_FILL,
+        .cullMode = c.VK_CULL_MODE_NONE,
+        .lineWidth = 1,
+    };
+    const depth_stencil: c.VkPipelineDepthStencilStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = c.VK_TRUE,
+        .depthWriteEnable = c.VK_TRUE,
+        .depthCompareOp = c.VK_COMPARE_OP_LESS,
+    };
+    const blend: c.VkPipelineColorBlendAttachmentState = .{
+        .blendEnable = c.VK_TRUE,
+        .srcColorBlendFactor = c.VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor = c.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .colorBlendOp = c.VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .alphaBlendOp = c.VK_BLEND_OP_ADD,
+        .colorWriteMask = c.VK_COLOR_COMPONENT_R_BIT | c.VK_COLOR_COMPONENT_G_BIT |
+            c.VK_COLOR_COMPONENT_B_BIT | c.VK_COLOR_COMPONENT_A_BIT,
+    };
+    const color_blend: c.VkPipelineColorBlendStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &blend,
+    };
+    const dynamic_states = [_]c.VkDynamicState{
+        c.VK_DYNAMIC_STATE_VIEWPORT,
+        c.VK_DYNAMIC_STATE_SCISSOR,
+    };
+    const dynamic: c.VkPipelineDynamicStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = dynamic_states.len,
+        .pDynamicStates = &dynamic_states,
+    };
+};
 
 const Frame = struct {
     cmd: c.VkCommandBuffer = null,
@@ -72,7 +147,12 @@ pub const Renderer = struct {
     samples: c.VkSampleCountFlagBits = c.VK_SAMPLE_COUNT_1_BIT,
 
     swapchain: c.VkSwapchainKHR = null,
-    format: c.VkFormat = c.VK_FORMAT_UNDEFINED,
+    /// The pipelines are built for this format, so a rebuild keeps it while the surface
+    /// still offers it.
+    surface_format: c.VkSurfaceFormatKHR = .{
+        .format = c.VK_FORMAT_UNDEFINED,
+        .colorSpace = c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+    },
     extent: c.VkExtent2D = .{ .width = 0, .height = 0 },
     image_count: u32 = 0,
     images: [max_images]c.VkImage = @splat(null),
@@ -103,6 +183,7 @@ pub const Renderer = struct {
         try r.pickDevice();
         try r.createDevice();
         try r.createSwapchain();
+        try r.createPipelineLayout();
         try r.createPipeline();
         try r.createFrames();
         return r;
@@ -119,7 +200,7 @@ pub const Renderer = struct {
         return .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
-            .pColorAttachmentFormats = &r.format,
+            .pColorAttachmentFormats = &r.surface_format.format,
             .depthAttachmentFormat = depth_format,
         };
     }
@@ -283,7 +364,7 @@ pub const Renderer = struct {
         var caps: c.VkSurfaceCapabilitiesKHR = undefined;
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r.physical, r.surface, &caps));
         const chosen = try r.chooseSurfaceFormat();
-        r.format = chosen.format;
+        r.surface_format = chosen;
         r.extent = r.chooseExtent(caps);
 
         if (caps.minImageCount > max_images) return error.TooManySwapchainImages;
@@ -322,7 +403,7 @@ pub const Renderer = struct {
         try r.createSwapchainImages();
         // The multisampled image is drawn into, then resolved into the swapchain image.
         r.msaa = try r.createAttachment(
-            r.format,
+            r.surface_format.format,
             c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             c.VK_IMAGE_ASPECT_COLOR_BIT,
         );
@@ -333,7 +414,9 @@ pub const Renderer = struct {
         );
     }
 
-    /// Colors are authored in sRGB and blended as-is, so a UNORM target shows them unchanged.
+    /// Keeps the current format while the surface offers it, so a rebuild replaces the
+    /// pipelines only when it must. Colors are authored in sRGB and blended as-is, so a
+    /// UNORM target shows them unchanged.
     fn chooseSurfaceFormat(r: *const Renderer) !c.VkSurfaceFormatKHR {
         var formats: [32]c.VkSurfaceFormatKHR = undefined;
         var count: u32 = formats.len;
@@ -341,6 +424,12 @@ pub const Renderer = struct {
             c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &count, &formats);
         count = try checkEnumeration(result, count, formats.len, "surface formats");
         if (count == 0) return error.NoSurfaceFormat;
+        const current = r.surface_format;
+        if (current.format != c.VK_FORMAT_UNDEFINED) {
+            for (formats[0..count]) |f| {
+                if (f.format == current.format and f.colorSpace == current.colorSpace) return f;
+            }
+        }
         // Other color spaces (MoltenVK lists extended and HDR ones) need
         // VK_EXT_swapchain_colorspace.
         for (formats[0..count]) |f| {
@@ -372,8 +461,9 @@ pub const Renderer = struct {
         // ones would leave indices without a view or semaphore.
         if (count > max_images) return error.TooManySwapchainImages;
         try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &count, &r.images));
+        const format = r.surface_format.format;
         for (0..count) |i| {
-            r.views[i] = try r.createView(r.images[i], r.format, c.VK_IMAGE_ASPECT_COLOR_BIT);
+            r.views[i] = try r.createView(r.images[i], format, c.VK_IMAGE_ASPECT_COLOR_BIT);
             r.render_finished[i] = try createSemaphore(r.device);
         }
         r.image_count = count;
@@ -449,11 +539,33 @@ pub const Renderer = struct {
         r.destroyAttachment(&r.depth);
     }
 
+    /// A failure leaves every handle live or null, so deinit stays safe, but the renderer
+    /// must not draw again.
     fn recreateSwapchain(r: *Renderer) !void {
         try check(c.vkDeviceWaitIdle(r.device));
+        const previous = r.surface_format.format;
         r.destroySwapchainResources();
         try r.createSwapchain();
+        if (r.surface_format.format != previous) try r.changeFormat(previous);
         r.resized = false;
+    }
+
+    /// The pipelines bake in the color attachment format, so a new format replaces them.
+    /// Runs on an idle device.
+    fn changeFormat(r: *Renderer, previous: c.VkFormat) !void {
+        assert(r.surface_format.format != previous);
+        log.info("swapchain format changed from {d} to {d}", .{
+            previous,
+            r.surface_format.format,
+        });
+        try r.createPipeline();
+        if (!r.panel_ready) return; // ensurePanel builds it for the current format.
+        panel.setRendering(r, r.renderingInfo()) catch |err| {
+            // The overlay has no pipeline now, so release it rather than leave it drawable.
+            panel.deinit();
+            r.panel_ready = false;
+            return err;
+        };
     }
 
     fn allocate(
@@ -488,19 +600,22 @@ pub const Renderer = struct {
         return module;
     }
 
-    fn createPipeline(r: *Renderer) !void {
-        const push_range: c.VkPushConstantRange = .{
-            .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT,
-            .size = 16,
-        };
+    /// Created once: the push constants do not depend on the swapchain.
+    fn createPipelineLayout(r: *Renderer) !void {
+        assert(r.layout == null);
         var layout: c.VkPipelineLayout = null;
         try check(c.vkCreatePipelineLayout(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pushConstantRangeCount = 1,
-            .pPushConstantRanges = &push_range,
+            .pPushConstantRanges = &pipeline_state.push_range,
         }, null, &layout));
         r.layout = layout;
+    }
 
+    /// Builds the pipeline for the current swapchain format and sample count, replacing
+    /// the previous one only once the new one exists.
+    fn createPipeline(r: *Renderer) !void {
+        assert(r.layout != null);
         const vert = try r.createShader(&vert_spv);
         defer c.vkDestroyShaderModule(r.device, vert, null);
         const frag = try r.createShader(&frag_spv);
@@ -516,34 +631,6 @@ pub const Renderer = struct {
             .module = frag,
             .pName = "main",
         } };
-        const binding: c.VkVertexInputBindingDescription = .{
-            .stride = @sizeOf(Vertex),
-            .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX,
-        };
-        const attributes = [_]c.VkVertexInputAttributeDescription{ .{
-            .location = 0,
-            .format = c.VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = @offsetOf(Vertex, "pos"),
-        }, .{
-            .location = 1,
-            .format = c.VK_FORMAT_R32G32B32A32_SFLOAT,
-            .offset = @offsetOf(Vertex, "color"),
-        } };
-        const blend: c.VkPipelineColorBlendAttachmentState = .{
-            .blendEnable = c.VK_TRUE,
-            .srcColorBlendFactor = c.VK_BLEND_FACTOR_SRC_ALPHA,
-            .dstColorBlendFactor = c.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            .colorBlendOp = c.VK_BLEND_OP_ADD,
-            .srcAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE,
-            .dstAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            .alphaBlendOp = c.VK_BLEND_OP_ADD,
-            .colorWriteMask = c.VK_COLOR_COMPONENT_R_BIT | c.VK_COLOR_COMPONENT_G_BIT |
-                c.VK_COLOR_COMPONENT_B_BIT | c.VK_COLOR_COMPONENT_A_BIT,
-        };
-        const dynamic = [_]c.VkDynamicState{
-            c.VK_DYNAMIC_STATE_VIEWPORT,
-            c.VK_DYNAMIC_STATE_SCISSOR,
-        };
         const rendering = r.renderingInfo();
         var pipeline: c.VkPipeline = null;
         try check(c.vkCreateGraphicsPipelines(r.device, null, 1, &.{
@@ -551,50 +638,20 @@ pub const Renderer = struct {
             .pNext = &rendering,
             .stageCount = stages.len,
             .pStages = &stages,
-            .pVertexInputState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                .vertexBindingDescriptionCount = 1,
-                .pVertexBindingDescriptions = &binding,
-                .vertexAttributeDescriptionCount = attributes.len,
-                .pVertexAttributeDescriptions = &attributes,
-            },
-            .pInputAssemblyState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-                .topology = c.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-            },
-            .pViewportState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-                .viewportCount = 1,
-                .scissorCount = 1,
-            },
-            .pRasterizationState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                .polygonMode = c.VK_POLYGON_MODE_FILL,
-                .cullMode = c.VK_CULL_MODE_NONE,
-                .lineWidth = 1,
-            },
+            .pVertexInputState = &pipeline_state.vertex_input,
+            .pInputAssemblyState = &pipeline_state.input_assembly,
+            .pViewportState = &pipeline_state.viewport,
+            .pRasterizationState = &pipeline_state.rasterization,
             .pMultisampleState = &.{
                 .sType = c.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                 .rasterizationSamples = r.samples,
             },
-            .pDepthStencilState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                .depthTestEnable = c.VK_TRUE,
-                .depthWriteEnable = c.VK_TRUE,
-                .depthCompareOp = c.VK_COMPARE_OP_LESS,
-            },
-            .pColorBlendState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-                .attachmentCount = 1,
-                .pAttachments = &blend,
-            },
-            .pDynamicState = &.{
-                .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                .dynamicStateCount = dynamic.len,
-                .pDynamicStates = &dynamic,
-            },
+            .pDepthStencilState = &pipeline_state.depth_stencil,
+            .pColorBlendState = &pipeline_state.color_blend,
+            .pDynamicState = &pipeline_state.dynamic,
             .layout = r.layout,
         }, null, &pipeline));
+        c.vkDestroyPipeline(r.device, r.pipeline, null);
         r.pipeline = pipeline;
     }
 
@@ -631,7 +688,7 @@ pub const Renderer = struct {
         var buffer: c.VkBuffer = null;
         try check(c.vkCreateBuffer(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = max_vertices * @sizeOf(Vertex),
+            .size = board.vertex_count_max * @sizeOf(Vertex),
             .usage = c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         }, null, &buffer));
@@ -655,8 +712,8 @@ pub const Renderer = struct {
         world_size: [2]f32,
         clear: [4]f32,
     ) !void {
-        // Callers fill a buffer of max_vertices, so more would be a programming error.
-        assert(vertices.len <= max_vertices);
+        // Callers fill a buffer of the shared budget, so more would be a programming error.
+        assert(vertices.len <= board.vertex_count_max);
         var fb_w: c_int = 0;
         var fb_h: c_int = 0;
         c.glfwGetFramebufferSize(r.window, &fb_w, &fb_h);
