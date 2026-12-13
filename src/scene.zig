@@ -587,6 +587,81 @@ pub const Scene = struct {
         }
     }
 
+    fn drawBrand(s: *Scene) void {
+        // Little Local, with slightly heavier face strokes at HUD size.
+        for ([_]f32{ 2, 0 }) |dy| {
+            const paper = if (dy == 0) white else casing;
+            s.box(.{ 36, 13 + dy }, .{ 1, 0 }, 4, 3, if (dy == 0) amber else casing);
+            s.polygon(&.{ .{ 26, 38 + dy }, .{ 46, 38 + dy }, .{ 50, 44 + dy }, .{ 22, 44 + dy } }, paper);
+            s.roundRect(.{ 36, 26 + dy }, .{ 1, 0 }, 14, 12, 8, paper);
+            s.roundRect(.{ 36, 34 + dy }, .{ 1, 0 }, 14, 6, 6, if (dy == 0) coral else casing);
+            s.box(.{ 36, 31 + dy }, .{ 1, 0 }, 14, 3, if (dy == 0) coral else casing);
+            s.drawLettering(dy);
+        }
+        s.polygon(&.{ .{ 28, 43 }, .{ 44, 43 }, .{ 46, 46 }, .{ 26, 46 } }, panel);
+        s.roundRect(.{ 36, 23 }, .{ 1, 0 }, 10.5, 4, 4, background);
+        s.box(.{ 36, 25 }, .{ 1, 0 }, 10.5, 2, background);
+        for ([_]f32{ -1, 1 }) |side| {
+            const x = 36 + side * 5;
+            s.polyline(&.{ .{ x - 1.8, 24 }, .{ x, 22.5 }, .{ x + 1.8, 24 } }, 1.6, white);
+            s.disc(.{ 36 + side * 8, 34 }, 2.3, amber);
+        }
+        s.polyline(&.{ .{ 33, 34 }, .{ 35, 35.6 }, .{ 37, 35.6 }, .{ 39, 34 } }, 1.8, background);
+    }
+
+    // Split the title's ten-unit lettering into convex strips for the scene renderer.
+    fn drawLettering(s: *Scene, dy: f32) void {
+        const Letter = struct {
+            scene: *Scene,
+            origin: Vec2,
+            color: Color,
+
+            fn point(l: @This(), x: f32, y: f32) Vec2 {
+                return l.origin + Vec2{ 1.89 * x - 0.357 * y, 2.1 * y };
+            }
+
+            fn strip(l: @This(), top: f32, left: f32, right: f32, bottom: f32, end_left: f32, end_right: f32) void {
+                l.scene.polygon(&.{ l.point(left, top), l.point(right, top), l.point(end_right, bottom), l.point(end_left, bottom) }, l.color);
+            }
+        };
+        for ("MINI FEVER", [_]f32{ 0, 90, 125, 206, 241, 265, 336, 407, 492, 563 }) |ch, x| {
+            const l = Letter{ .scene = s, .origin = .{ 60 + x * 0.21, 17 + dy }, .color = if (dy != 0) casing else if (x < 265) white else coral };
+            switch (ch) {
+                'M' => {
+                    l.strip(0, 0, 2.6, 10, 0, 2.6);
+                    l.strip(0, 6.4, 9, 10, 6.4, 9);
+                    l.strip(0, 0.25, 2.7, 4, 2.25, 4.5);
+                    l.strip(0, 6.3, 8.75, 4, 4.5, 6.75);
+                    l.strip(4, 2.25, 6.75, 8.5, 4.5, 4.5);
+                },
+                'I' => l.strip(0, 0, 2.8, 10, 0, 2.8),
+                'N' => {
+                    l.strip(0, 0, 2.6, 10, 0, 2.6);
+                    l.strip(0, 5.4, 8, 10, 5.4, 8);
+                    l.strip(0, 0, 2.6, 10, 5.4, 8);
+                },
+                'F', 'E' => {
+                    l.strip(0, 0, 2.8, 10, 0, 2.8);
+                    l.strip(0, 0, 7, 2.3, 0, 7);
+                    l.strip(3.9, 0, 6.2, 6.1, 0, 6.2);
+                    if (ch == 'E') l.strip(7.7, 0, 7, 10, 0, 7);
+                },
+                'V' => {
+                    l.strip(0, 0, 3, 10, 2.6, 5);
+                    l.strip(0, 5.6, 8.6, 10, 3.6, 6);
+                },
+                'R' => {
+                    l.strip(0, 0, 2.8, 10, 0, 2.8);
+                    l.strip(0, 0, 6.6, 2.2, 0, 8);
+                    l.strip(1.4, 5.2, 8, 5, 5.2, 8);
+                    l.strip(4.3, 0, 8, 6.5, 0, 6.4);
+                    l.strip(6.4, 3.5, 6.4, 10, 5.2, 8.4);
+                },
+                else => {},
+            }
+        }
+    }
+
     fn drawBars(s: *Scene, w: *const sim.World, ui: Ui) void {
         const width = board_size[0];
         const height = board_size[1];
@@ -595,15 +670,11 @@ pub const Scene = struct {
         // Header: brand, service clock, and the score.
         s.box(.{ width / 2, top_bar / 2 }, .{ 1, 0 }, width / 2 + 40, top_bar / 2, panel);
         s.box(.{ width / 2, top_bar }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
-        const mark = Vec2{ 22, 16 };
-        s.polyline(&.{ mark + Vec2{ 2, 6 }, mark + Vec2{ 12, 6 }, mark + Vec2{ 24, 18 } }, 4, coral);
-        s.polyline(&.{ mark + Vec2{ 2, 18 }, mark + Vec2{ 12, 18 }, mark + Vec2{ 24, 6 } }, 4, coral);
-        s.disc(mark + Vec2{ 13, 12 }, 6.5, white);
-        s.disc(mark + Vec2{ 13, 12 }, 3.5, panel);
-        s.text("mini fever", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
+        s.drawBrand();
         s.text("Budget", 310, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
         const balance = std.mem.print(&buf, "{d}", .{w.balance}) catch unreachable;
-        s.text(balance, 310, 24, .{ .size = 19, .bold = true, .color = mint, .tracking = 1, .@"align" = .right });
+        const balance_size = @min(19, 100 * font.cap_height / font.measure(balance, 1));
+        s.text(balance, 310, 24, .{ .size = balance_size, .bold = true, .color = mint, .tracking = 1, .@"align" = .right });
 
         var total: u32 = 0;
         for (w.stations[0..w.station_count]) |st| total += st.goods_received;
