@@ -12,7 +12,7 @@ On this map, Pine End and Millbank are the closest pair. Yours might be differen
 
 ## Check the price before you build
 
-Hold the left mouse button on the first town’s shape and drag to the second. **Keep holding** while you read the price at the bottom of the screen. It includes the track and your first train. Here the total is 865, leaving 1,135 of the starting 2,000.
+Drag from the first town’s shape to the second with one finger or the left mouse button. **Keep holding** while you read the price at the bottom of the screen. It includes the track and your first train. Here the total is 865, leaving 1,135 of the starting 2,000.
 
 ![Track preview from Pine End to Millbank. The footer reads “Release on Millbank · Track + train costs 865”.](getting-started/price.png)
 

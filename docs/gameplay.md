@@ -26,6 +26,10 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 
 ## Controls
 
+In a browser, you can [play entirely by touch](browser.md#play-by-touch). Use the buttons above the map to pan, zoom, fit the region, pause, restart or mute music. Below the map, select **T1** or **T2** to add or retire trains, move an end or remove the line. Drag between stations to build. To replace an end instead of extending the line, tap **Move end** before dragging.
+
+### Mouse and keyboard
+
 - Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
 - Press Tab to switch between T1 Timber, in coral, and T2 Tide, in blue. The footer names the selected line, which glows on the map. Dragging, T and Backspace act on it.
@@ -36,7 +40,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Press Shift+T to retire the selected line's newest train. Its running cost stops and its riders give up. There is no refund. You can still extend or move the track after retiring the last train. Press T to restore service.
 - Right-click a line to remove it, or press Backspace to remove the selected one. Backspace also cancels any track you're dragging. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
-- Space pauses or resumes, R starts a new game, and Esc quits. If you restart while paused, the new game stays paused.
+- Space pauses or resumes, R starts a new game, and Esc quits the native game. If you restart while paused, the new game stays paused.
 - Music starts at 25% on the title screen and continues while paused. Some browsers wait for you to click, tap or press a key first. In the native Developer panel, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.
 

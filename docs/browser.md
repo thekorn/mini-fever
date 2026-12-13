@@ -11,8 +11,24 @@ Open <http://127.0.0.1:8000/>. Once the animated title appears, click or tap **S
 
 Use HTTP because the page fetches `mini-fever.wasm`. You can also serve the contents of `zig-out/web` from any static web server. Rebuild and reload after changing the game or page.
 
-Drag from Pine End to Highmoor or Millbank to start carrying passengers. Drag from either end to extend the route. Drag empty land to pan, scroll over the map to zoom, and press **0** to see the whole region. **Tab** switches between the T1 and T2 lines, and the other keys act on the one named in the footer. **T** buys a train, **Shift+T** retires one, **Space** pauses or resumes, **Shift**-dragging a line end moves it to another station, **Backspace** removes the selected line, a right-click on a track removes that line, and **R** starts a fresh map.
+## Play by touch
 
-The title plays the native soundtrack at 25% volume. If your browser blocks autoplay, click or tap anywhere on the title or press **Tab** to hear the music before starting. **Start Game** also unlocks playback. Music continues through pauses and restarts. Mute the tab to silence it. If audio is unavailable, you can still play.
+Drag from Pine End to Highmoor or Millbank to start carrying passengers. Hold over the destination to see the price. Lift there to build, or lift over empty land to cancel. The buttons below the map act on the highlighted line.
 
-Use a desktop browser with WebAssembly, WebGL 2, a mouse and a keyboard. The Zig simulation and scene run locally in the tab. WebGL draws the same triangles as Vulkan. Reloading loses the game, and background tabs can slow or suspend play. The developer panel and the debug socket are native only.
+| Action | Touch | Mouse or keyboard |
+| --- | --- | --- |
+| Select a line | Tap **T1 Timber** or **T2 Tide**. | Tab |
+| Extend a line | Drag either end to a new station. | Drag the end. |
+| Replace an end | Tap **Move end**, then drag the end to its replacement. The next drag builds normally. | Shift-drag |
+| Buy a train | Tap **Add train**. Each costs 500, up to three per line. | T |
+| Retire the newest train | Tap **Retire train** and confirm. | Shift+T |
+| Remove track and trains | Select the line, tap **Remove line** and confirm. | Backspace or right-click the track. |
+| Pan | Drag empty land. Tap **Pan** to drag even from a station. Tap it again to build. | Drag empty land or middle-drag anywhere. |
+| Zoom | Tap **+** or **−** to zoom around the center. | Scroll over the map. |
+| See the whole region | Tap **Fit map**. | 0 |
+| Pause or resume | Tap **Pause** or **Resume**. | Space |
+| Start over | Tap **Restart** and confirm. A paused game stays paused. | R |
+
+Use **Mute music** or **Unmute music** on the title screen or above the map. Music plays at 25% volume. If the browser blocks autoplay, tap the title or **Start Game** to allow playback. Muting first keeps the game silent through start, pause and restart. If audio is unavailable, you can still play.
+
+Use a tablet or desktop browser with WebAssembly and WebGL 2. The game runs locally in the tab. Reloading loses the game, and background tabs can slow or suspend play. The developer panel and the debug socket are native only.
