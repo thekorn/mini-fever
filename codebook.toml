@@ -1,0 +1,29 @@
+# Spell checking with codebook-lsp; `devenv test` runs it on all files.
+dictionaries = ["en_us"]
+use_global = false
+ignore_paths = ["devenv.lock"]
+words = [
+  "cachix",
+  "codebook",
+  "devenv",
+  "direnv",
+  "direnvrc",
+  "eof",
+  "esac",
+  "euo",
+  "fqx",
+  "glfw",
+  "glslc",
+  "icd",
+  "lavapipe",
+  "moltenvk",
+  "nixpkgs",
+  "optionals",
+  "pipefail",
+  "pkgs",
+  "shaderc",
+  "shaders",
+  "spir",
+  "stdenv",
+  "vulkaninfo",
+]

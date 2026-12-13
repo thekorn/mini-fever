@@ -20,6 +20,7 @@ in
       vulkan-validation-layers # enabled automatically in Debug builds
       vulkan-tools # vulkaninfo
       glfw
+      codebook # spell checker (codebook-lsp), run by devenv test
     ]
     ++ lib.optionals linux [
       xvfb-run # headless runs: xvfb-run -a zig build run
@@ -53,5 +54,6 @@ in
     test "$(zig version)" = "0.17.1"
     glslc --version
     pkg-config --exists vulkan glfw3
+    codebook-lsp lint --unique $(git ls-files --cached --others --exclude-standard)
   '';
 }
