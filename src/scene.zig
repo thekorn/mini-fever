@@ -73,6 +73,15 @@ pub fn overMap(p: Vec2) bool {
     return p[0] >= 0 and p[0] < board_size[0] and p[1] >= top_bar and p[1] < board_size[1] - bottom_bar;
 }
 
+test "map picking excludes the bars and the far board edge" {
+    try std.testing.expect(overMap(.{ 0, 56 }));
+    try std.testing.expect(overMap(.{ 1279, 667 }));
+    try std.testing.expect(!overMap(.{ -1, 300 }));
+    try std.testing.expect(!overMap(.{ 1280, 300 }));
+    try std.testing.expect(!overMap(.{ 640, 55 }));
+    try std.testing.expect(!overMap(.{ 640, 668 }));
+}
+
 pub const Camera = struct {
     offset: Vec2 = .{ 0, 0 },
     zoom: f32 = 1,
@@ -136,6 +145,55 @@ pub const Ui = struct {
     paused: bool,
     rejected_cost: ?u64,
 };
+
+test "the footer switches from a shortfall to an affordable opening at the exact price" {
+    var world = sim.World.init(42);
+    const cost = world.connectionCost(0, 1);
+    const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
+    defer std.testing.allocator.free(vertices);
+    var scene: Scene = .{ .vertices = vertices };
+    const ui: Ui = .{ .cursor = world.stations[1].pos, .hover = 1, .drag_from = 0, .paused = false, .rejected_cost = null };
+    var camera: Camera = .{};
+    camera.update(1, map_center, -20, .{ 0, 0 });
+    for ([_]u64{ cost - 1, cost }, [_]Color{ amber, mint }) |balance, expected| {
+        world.balance = balance;
+        scene.drawWorld(&world, ui, camera);
+        var found = false;
+        for (scene.items()) |v| {
+            // Look only at the status message, clear of the train slots and controls.
+            if (v.pos[0] < 232 or v.pos[0] > 800 or v.pos[1] < board_size[1] - bottom_bar) continue;
+            if (!std.mem.eql(f32, &v.color, &amber) and !std.mem.eql(f32, &v.color, &mint)) continue;
+            try std.testing.expectEqual(expected, v.color);
+            found = true;
+        }
+        try std.testing.expect(found);
+    }
+}
+
+test "a busy freight line fits the frame and draws later layers in front" {
+    var world = sim.World.init(42);
+    try std.testing.expect(world.connect(0, 3));
+    try std.testing.expect(world.connect(3, 4));
+    try std.testing.expect(world.connect(4, 1));
+    world.industry = .{ .miners = 1, .workers = 1, .factory_ore = 1 };
+    for (0..sim.station_capacity) |_| world.stations[0].waiting.push(.square);
+    for (0..60) |_| world.update(1.0 / 60.0);
+
+    const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
+    defer std.testing.allocator.free(vertices);
+    var scene: Scene = .{ .vertices = vertices };
+    scene.drawWorld(&world, .{ .cursor = map_center, .hover = null, .drag_from = null, .paused = true, .rejected_cost = null }, .{});
+    const frame = scene.items();
+    try std.testing.expect(frame.len > 0 and frame.len + 3 <= vertices.len);
+    try std.testing.expectEqual(0, frame.len % 3);
+    var depth: f32 = 1;
+    for (frame) |v| {
+        try std.testing.expect(std.math.isFinite(v.pos[0]) and std.math.isFinite(v.pos[1]));
+        try std.testing.expect(v.pos[2] <= depth and v.pos[2] >= 0);
+        depth = v.pos[2];
+    }
+    try std.testing.expect(depth < frame[0].pos[2]);
+}
 
 const Align = enum { left, center, right };
 
