@@ -14,6 +14,7 @@ const Server = @import("debug_server.zig").Server;
 const audio = @import("audio.zig");
 const ui = @import("ui.zig");
 const title = @import("title.zig");
+const panel = @import("panel.zig");
 
 var player = @import("Player.zig"){};
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
@@ -113,9 +114,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         try renderer.ensurePanel();
         const board = boardInput(window);
         const pointer = board.pointer;
-        var add_budget = false;
-        const captured = c.panelFrame(board.header_bottom, &add_budget, &music.volume, &music.muted);
-        if (add_budget) world.addBudget();
+        const captured = panel.frame(board.header_bottom, &world, &music);
         if (rejected_cost) |cost| {
             if (now >= notice_until or world.balance >= cost) rejected_cost = null;
         }

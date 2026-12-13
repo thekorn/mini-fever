@@ -71,6 +71,6 @@ Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so th
 - `src/title.zig` draws the animated title screen. `src/ui.zig` fits the design to the window and handles buttons.
 - `src/font.zig` is the stroke font used for station names and the header and footer.
 - `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA). Each shape gets its own depth, so translucent glows blend once.
-- `src/panel.cpp` draws the developer panel with Dear ImGui and its GLFW and Vulkan backends.
+- `src/panel.zig` owns the Developer panel’s layout, controls and Dear ImGui lifecycle. Only this panel uses ImGui. `src/c.h` and `src/imgui_bindings.cpp` expose the C++ library and its GLFW and Vulkan backends to Zig.
 - `src/main.zig` opens the GLFW window and handles input.
 - `shaders/` holds the GLSL shaders, compiled to SPIR-V by `glslc` during `zig build`.

@@ -67,7 +67,7 @@ pub fn build(b: *std.Build) void {
             "backends/imgui_impl_vulkan.cpp",
         },
     });
-    exe_mod.addCSourceFile(.{ .file = b.path("src/panel.cpp") });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/imgui_bindings.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
     for ([_][]const u8{ "flat.vert", "flat.frag" }) |name| {

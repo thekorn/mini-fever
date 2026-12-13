@@ -6,6 +6,8 @@ Mini Fever runs the same Zig simulation and draws the same board on desktop and 
 
 [Editable Excalidraw overview](architecture.excalidraw)
 
+The diagram follows the board during play. On desktop, the [title screen](../src/title.zig) sends its own scene to Vulkan before play starts. The [Developer panel](../src/panel.zig) uses Dear ImGui to draw over the board without adding triangles to the shared scene.
+
 ## Who owns a frame?
 
 The **host** keeps a `World` alive across frames. It also keeps the camera, current gesture, pause flag and drawing buffer. Those have different lifetimes: a train survives a mouse release, a drag ends on release, and the scene rewrites the buffer on every draw.
@@ -40,7 +42,7 @@ Extending a line uses the same `connect` call but requires an existing end and a
 | Start | [main.zig](../src/main.zig) opens a GLFW window. [title.zig](../src/title.zig) draws the animated bay with scene primitives. [ui.zig](../src/ui.zig) draws Start Game and handles pointer input in the same coordinates. | [index.html](../web/index.html) and [game.js](../web/game.js) start the game in the tab. [web.zig](../src/web.zig) holds the world in WebAssembly memory. |
 | Drive a frame | The loop polls GLFW and detects presses and releases by comparing button states. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the clock for `frame(dt)`. |
 | Build geometry | [frame.draw](../src/frame.zig) calls `drawWorld`, sets the background and returns the vertex count. | `frame` calls `drawWorld` directly and returns the count. `vertexData()` exposes the buffer address. |
-| Present | [vk.zig](../src/vk.zig) submits the vertices to Vulkan for both screens. Once play starts, ImGui draws the [Developer panel](../src/panel.cpp) over the board. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
+| Present | [vk.zig](../src/vk.zig) submits the vertices to Vulkan for both screens. It initializes ImGui on the first gameplay frame and submits the panel after the board. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
 
 The two hosts translate input separately. A new shortcut needs handling in both. Keeping its rule in `World` lets [simulation tests](../src/sim_test.zig) exercise the same behavior without a window or graphics device.
 
@@ -48,7 +50,7 @@ The two hosts translate input separately. A new shortcut needs handling in both.
 
 **Music has its own clock.** [audio.zig](../src/audio.zig) opens an SDL3 stream and asks [Player](../src/Player.zig) to compose the score. The main loop publishes the [volume or mute setting](../src/Music.zig) through an atomic target. Only the audio callback advances playback, so pausing trains leaves music running. If audio initialization fails, the game continues silently.
 
-**Debug controls use the running world.** The [Developer panel](../src/panel.cpp) can capture the pointer before map input, add budget and change music settings. The [debug client](../src/debug_client.zig) talks to a [local socket server](../src/debug_server.zig) that the host polls before processing input. It reads counts from the same world and can change state even while simulation time is paused. Set `MINI_FEVER_DEBUG=0` to disable the socket.
+**Debug controls use the running world.** The [Developer panel](../src/panel.zig) updates the balance and music settings directly. When ImGui captures the pointer, the native host ignores map presses and scrolling. The [debug client](../src/debug_client.zig) talks to a [local socket server](../src/debug_server.zig) that the host polls before processing input. It reads counts from the same world and can change state even while simulation time is paused. Set `MINI_FEVER_DEBUG=0` to disable the socket.
 
 **Hot reload replaces drawing code.** Normally [Live.draw](../src/live.zig) points to the built-in `frame.draw`. On Linux and macOS, [tools/live.sh](../tools/live.sh) rebuilds scene and font edits into a shared library. Between frames, `Live.poll` switches to the new `drawScene` only after loading it and finding the symbol. A failed build or load leaves the last working scene active.
 

@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
+const panel = @import("panel.zig");
 const Vertex = @import("scene.zig").Vertex;
 
 const log = std.log.scoped(.vk);
@@ -84,14 +85,23 @@ pub const Renderer = struct {
     /// Wait until play starts so ImGui never queues title screen input.
     pub fn ensurePanel(r: *Renderer) !void {
         if (r.panel_ready) return;
-        if (!c.panelInit(r.window, r.instance, r.physical, r.device, r.queue_family, r.queue, frames_in_flight, r.format, depth_format, r.samples)) return error.PanelInitFailed;
+        try panel.init(r, frames_in_flight, r.renderingInfo());
         r.panel_ready = true;
+    }
+
+    fn renderingInfo(r: *const Renderer) c.VkPipelineRenderingCreateInfo {
+        return .{
+            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .colorAttachmentCount = 1,
+            .pColorAttachmentFormats = &r.format,
+            .depthAttachmentFormat = depth_format,
+        };
     }
 
     pub fn deinit(r: *Renderer) void {
         if (r.device) |dev| {
             _ = c.vkDeviceWaitIdle(dev);
-            c.panelShutdown();
+            if (r.panel_ready) panel.deinit();
             for (&r.frames) |*f| {
                 c.vkDestroySemaphore(dev, f.image_available, null);
                 c.vkDestroyFence(dev, f.in_flight, null);
@@ -412,12 +422,7 @@ pub const Renderer = struct {
             .colorWriteMask = c.VK_COLOR_COMPONENT_R_BIT | c.VK_COLOR_COMPONENT_G_BIT | c.VK_COLOR_COMPONENT_B_BIT | c.VK_COLOR_COMPONENT_A_BIT,
         };
         const dynamic = [_]c.VkDynamicState{ c.VK_DYNAMIC_STATE_VIEWPORT, c.VK_DYNAMIC_STATE_SCISSOR };
-        const rendering: c.VkPipelineRenderingCreateInfo = .{
-            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .colorAttachmentCount = 1,
-            .pColorAttachmentFormats = &r.format,
-            .depthAttachmentFormat = depth_format,
-        };
+        const rendering = r.renderingInfo();
         try check(c.vkCreateGraphicsPipelines(r.device, null, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &rendering,
@@ -599,7 +604,7 @@ pub const Renderer = struct {
         const offset: c.VkDeviceSize = 0;
         c.vkCmdBindVertexBuffers(cmd, 0, 1, &f.buffer, &offset);
         c.vkCmdDraw(cmd, @intCast(count), 1, 0, 0);
-        if (r.panel_ready) c.panelDraw(cmd);
+        if (r.panel_ready) c.guiVulkanRenderDrawData(cmd);
         c.vkCmdEndRendering(cmd);
 
         const to_present = barrier(r.images[image_index], color_stage, color_write, c.VK_PIPELINE_STAGE_2_NONE, 0, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
