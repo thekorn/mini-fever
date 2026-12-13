@@ -1,6 +1,7 @@
 //! Event-driven browser host for the same simulation and triangle stream as Vulkan.
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
+const board = @import("board.zig");
 
 var vertices: [1 << 18]scene.Vertex = undefined;
 var world: sim.World = undefined;
@@ -20,7 +21,7 @@ export fn start(seed: u32) void {
 
 fn pick() void {
     ui.cursor = camera.unproject(pointer);
-    ui.hover = if (scene.overMap(pointer)) world.stationAt(ui.cursor, @max(scene.pick_radius, 16 / camera.zoom)) else null;
+    ui.hover = if (scene.overMap(pointer)) world.stationAt(ui.cursor, @max(board.pick_radius, 16 / camera.zoom)) else null;
 }
 
 export fn move(x: f32, y: f32) void {
@@ -39,7 +40,7 @@ export fn press(button: u32) void {
             panning = true;
         },
         1 => panning = true,
-        2 => if (world.line) |line| {
+        2 => if (world.services[world.selected].line) |line| {
             if (line.route.distanceTo(ui.cursor) < 24) world.disconnect();
         },
         else => {},
@@ -64,7 +65,7 @@ export fn zoom(scroll: f32) void {
 }
 
 export fn fit() void {
-    camera.target = scene.fit_zoom;
+    camera.target = board.fit_zoom;
     camera.anchor = scene.map_center;
 }
 
@@ -77,7 +78,8 @@ export fn disconnect() void {
 }
 
 export fn addTrain() void {
-    ui.rejected_cost = if (!world.addTrain() and world.line != null and world.train_count < sim.max_trains) sim.train_price else null;
+    const service = &world.services[world.selected];
+    ui.rejected_cost = if (!world.addTrain() and service.line != null and service.train_count < sim.max_trains) sim.train_price else null;
     notice_left = 3;
 }
 
