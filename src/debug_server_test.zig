@@ -67,7 +67,7 @@ test "debug stream sends a snapshot before applying a split command" {
     var music = Music{};
     for ([_][]const u8{ "{\"command\":\"pa", "use\"}\n" }, 0..) |part, i| {
         try std.testing.expect(c.send(fd, part.ptr, part.len, c.MSG.NOSIGNAL) == part.len);
-        server.poll(&world, &paused, &playing, &music);
+        try std.testing.expect(!server.poll(&world, &paused, &playing, &music));
         try std.testing.expectEqual(i == 1, paused);
         var buf: [1024]u8 = undefined;
         const n = c.recv(fd, &buf, buf.len, c.MSG.DONTWAIT);
@@ -75,4 +75,35 @@ test "debug stream sends a snapshot before applying a split command" {
         const prefix = if (i == 0) "{\"state\":" else "{\"ok\":\"pause\"}\n{\"event\":\"paused\",\"value\":true";
         try std.testing.expect(std.mem.startsWith(u8, buf[0..@intCast(n)], prefix));
     }
+}
+
+test "quit works on the title screen, replies and survives the client hanging up" {
+    var server = try Server.init();
+    defer server.deinit();
+    var world = World.init(42);
+    var paused = false;
+    var playing = false;
+    var music = Music{};
+    const quit = "{\"command\":\"quit\"}\n";
+    for ([_]bool{ false, true }) |hang_up| {
+        var fd = c.socket(c.AF.UNIX, c.SOCK.STREAM, 0);
+        try std.testing.expect(fd >= 0);
+        defer if (fd >= 0) {
+            _ = c.close(fd);
+        };
+        try std.testing.expectEqual(0, c.connect(fd, @ptrCast(&server.addr), @sizeOf(c.sockaddr.un)));
+        try std.testing.expect(!server.poll(&world, &paused, &playing, &music));
+        try std.testing.expect(c.send(fd, quit.ptr, quit.len, c.MSG.NOSIGNAL) == quit.len);
+        if (hang_up) {
+            _ = c.close(fd);
+            fd = -1;
+        }
+        try std.testing.expect(server.poll(&world, &paused, &playing, &music));
+        if (hang_up) continue;
+        var buf: [1024]u8 = undefined;
+        const n = c.recv(fd, &buf, buf.len, c.MSG.DONTWAIT);
+        try std.testing.expect(n > 0);
+        try std.testing.expect(std.mem.find(u8, buf[0..@intCast(n)], "{\"ok\":\"quit\"}\n") != null);
+    }
+    try std.testing.expect(!playing);
 }

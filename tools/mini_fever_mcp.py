@@ -24,6 +24,7 @@ descriptions = {
     "set_volume": "Set music volume in percent without changing mute status.",
     "mute": "Silence music without changing the volume setting.",
     "unmute": "Restore music at the current volume setting.",
+    "quit": "Close the game window and exit, on either screen. The game does not save progress.",
 }
 
 

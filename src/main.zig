@@ -68,7 +68,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
-        if (server) |*s| s.poll(&world, &paused, &playing, &music);
+        if (server) |*s| if (s.poll(&world, &paused, &playing, &music)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         defer c.musicVolume(music.gain());
         const now = c.glfwGetTime();
         const dt: f32 = @floatCast(@min(now - last, 0.1));

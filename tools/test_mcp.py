@@ -28,6 +28,7 @@ async def test_bridge():
             "mute",
             "unmute",
             "set_volume",
+            "quit",
         }
         assert tools["set_volume"]["required"] == ["value"]
 

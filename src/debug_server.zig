@@ -36,7 +36,7 @@ pub const State = struct {
     }
 };
 
-pub const Action = enum { start, pause, @"resume", add_budget, set_volume, mute, unmute };
+pub const Action = enum { start, pause, @"resume", add_budget, set_volume, mute, unmute, quit };
 
 pub fn command(line: []const u8, world: *World, paused: *bool, playing: *bool, music: *Music) !Action {
     var storage: [1024]u8 = undefined;
@@ -56,6 +56,8 @@ pub fn command(line: []const u8, world: *World, paused: *bool, playing: *bool, m
         },
         .mute, .unmute => music.muted = action == .mute,
         .start => playing.* = true,
+        // The game loop exits after this frame flushes the reply.
+        .quit => {},
         .pause, .@"resume" => {
             if (!playing.*) return error.StartGameFirst;
             paused.* = action == .pause;
@@ -98,16 +100,21 @@ pub const Server = struct {
         _ = c.rmdir(&self.dir);
     }
 
-    pub fn poll(self: *Server, world: *World, paused: *bool, playing: *bool, music: *Music) void {
+    /// Returns true once a client has requested quit, even if it hung up right after.
+    pub fn poll(self: *Server, world: *World, paused: *bool, playing: *bool, music: *Music) bool {
         const fd = c.accept(self.listener, null, null);
         if (fd >= 0) {
             if (self.client) |old| _ = c.close(old.fd);
             self.client = .{ .fd = fd };
         }
-        if (self.client) |*client| client.tick(world, paused, playing, music) catch {
+        const client = &(self.client orelse return false);
+        client.tick(world, paused, playing, music) catch {
+            const quit = client.quit;
             _ = c.close(client.fd);
             self.client = null;
+            return quit;
         };
+        return client.quit;
     }
 };
 
@@ -118,6 +125,7 @@ const Client = struct {
     used: usize = 0,
     output: [8192]u8 = undefined,
     pending: usize = 0,
+    quit: bool = false,
 
     fn queue(self: *Client, message: anytype) !void {
         var writer = std.Io.Writer.fixed(self.output[self.pending..]);
@@ -151,6 +159,7 @@ const Client = struct {
         }
         if (std.mem.findScalar(u8, self.input[0..self.used], '\n')) |end| {
             if (command(self.input[0..end], world, paused, playing, music)) |action| {
+                self.quit = action == .quit;
                 try self.queue(.{ .ok = action });
                 try self.observe(world, paused.*, playing.*, music.*);
             } else |err| try self.queue(.{ .@"error" = @errorName(err) });

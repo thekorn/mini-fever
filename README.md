@@ -109,7 +109,7 @@ This restores playback at 35%. `{"command":"start"}` leaves the title screen, li
 {"command":"resume"}
 ```
 
-`add_budget` uses the Developer button’s fixed +1000, even while paused. A reply such as `{"ok":"pause"}` confirms the command. Malformed requests or extra fields return `InvalidRequest`; unknown names return `UnknownCommand`. Ctrl+D ends the session. Reconnect with the same path to get fresh state.
+`add_budget` uses the Developer button’s fixed +1000, even while paused. `{"command":"quit"}` works on either screen. It replies, then closes the game like Esc. A reply such as `{"ok":"pause"}` confirms the command. Malformed requests or extra fields return `InvalidRequest`; unknown names return `UnknownCommand`. Ctrl+D ends the session. Reconnect with the same path to get fresh state.
 
 The game opens no network port. It creates each socket in its own private directory (mode 0700) and removes both on exit, including Ctrl+C. Only one client controls the game at a time. A new connection replaces the previous one. The game handles at most one command per frame and disconnects clients that fill the output buffer or send more than 511 bytes before a newline.
 
@@ -134,7 +134,7 @@ For other MCP clients, add this stdio server. Replace `/absolute/path/to/mini-fe
 
 The bridge looks for a single private game socket owned by your user on each call. If you have multiple games or a stale socket, append `"--socket", "/tmp/mini-fever.9lwe86/debug.sock"` to `args`, using the path printed by the game you want. An explicit path changes when you restart the game. Each call replaces any connected debug client, so finish recording with the Zig client first.
 
-Ask the agent to call `get_state`, set music to 35% with `set_volume` (`value` is an integer from 0 to 100), then read `get_state` again. `mute` and `unmute` also work on the title screen. Call `start` or click **Start Game** before using `pause`, `add_budget` (+1000) or `resume`. Commands return the game's acknowledgement. If the connection drops, check the state before retrying a budget increase.
+Ask the agent to call `get_state`, set music to 35% with `set_volume` (`value` is an integer from 0 to 100), then read `get_state` again. `mute` and `unmute` also work on the title screen. Call `start` or click **Start Game** before using `pause`, `add_budget` (+1000) or `resume`. `quit` closes the game from either screen. Commands return the game's acknowledgement. If the connection drops, check the state before retrying a budget increase.
 
 To check the connection from the repository root, leave one debug game on the title screen and run `uv run tools/test_mcp.py`. It checks tool discovery, errors and live state, then changes and restores the music volume.
 
