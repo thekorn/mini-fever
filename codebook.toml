@@ -2,8 +2,8 @@
 dictionaries = ["en_us"]
 use_global = false
 ignore_paths = ["devenv.lock", "flake.lock"]
-# Hex literals such as the package fingerprint in build.zig.zon.
-ignore_patterns = ['0x[0-9a-fA-F]+']
+# Hex literals and Zig dependency hashes in build.zig.zon.
+ignore_patterns = ['0x[0-9a-fA-F]+', '\.hash = "[A-Za-z0-9_.-]+"']
 words = [
   "cachix",
   "codebook",
@@ -58,6 +58,7 @@ words = [
   "unorm",
   "vulkaninfo",
   "zcov",
+  "zlinter",
   "zls",
   "zon",
 ]

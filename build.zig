@@ -1,6 +1,18 @@
 const std = @import("std");
+const zlinter = @import("zlinter");
 
 pub fn build(b: *std.Build) void {
+    var lint = zlinter.builder(b, .{});
+    lint.addPaths(.{
+        .include_dirs = &.{b.path("src")},
+        .include_files = &.{b.path("build.zig")},
+    });
+    lint.addRule(.{ .builtin = .no_unused }, .{});
+    lint.addRule(.{ .builtin = .no_deprecated }, .{});
+    lint.addRule(.{ .builtin = .no_orelse_unreachable }, .{});
+    lint.addRule(.{ .builtin = .require_fmt }, .{});
+    b.step("lint", "Lint Zig sources").dependOn(lint.build());
+
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 

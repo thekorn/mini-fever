@@ -18,7 +18,10 @@ devenv shell        # prints the Zig and glslc versions
 zig version         # 0.17.1
 zig build run
 zig build test
+zig build lint
 ```
+
+`zig build lint` checks `src/` and `build.zig` with [zlinter](https://github.com/KurtWagner/zlinter). Zig builds the pinned linter from source in either shell. `devenv test` runs the same check and fails on any warning.
 
 `devenv test` checks the shell itself: the Zig version, `glslc`, and that `pkg-config` finds `vulkan` and `glfw3`. It also spell-checks every file in the repo with [codebook](https://github.com/blopker/codebook). When it flags a correct word, add it to `words` in `codebook.toml`, or run `codebook-lsp add <word>`. Editors that speak LSP can run `codebook-lsp serve` for checks while you type.
 

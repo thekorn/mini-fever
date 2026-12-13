@@ -14,5 +14,6 @@ in
     pkg-config --exists vulkan glfw3
     zig build test
     codebook-lsp lint --unique $(git ls-files --cached --others --exclude-standard)
+    zig build lint -- --max-warnings 0
   '';
 }

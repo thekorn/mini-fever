@@ -86,6 +86,7 @@ in
       echo "mini-fever dev shell: zig $(zig version), $(glslc --version | head -1)"
       echo "  zig build run    build and play"
       echo "  zig build test   run the tests"
+      echo "  zig build lint   lint Zig sources with zlinter"
     } >&2
   '';
 }
