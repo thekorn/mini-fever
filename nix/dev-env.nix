@@ -1,12 +1,12 @@
 # Dev shell setup shared by devenv.nix (`devenv shell`) and flake.nix
 # (`nix develop`), so both give the same tools and environment.
-{ pkgs, lib }:
+{ pkgs, lib, headlessTests ? false }:
 
 let
   linux = pkgs.stdenv.hostPlatform.isLinux;
   darwin = pkgs.stdenv.hostPlatform.isDarwin;
   # Last revision before zig-cov switched to Zig 0.18.
-  zcov = pkgs.stdenv.mkDerivation {
+  zcov = pkgs.stdenv.mkDerivation ({
     name = "zig-cov-0.1.0";
     src = pkgs.fetchzip {
       url = "https://codeload.github.com/ericsssan/zcov/tar.gz/d5b606ab43b31fbf4ba88b6484be95cb03747de2";
@@ -20,7 +20,10 @@ let
       zig build-exe src/main.zig -lc -OReleaseSafe -femit-bin=$out/bin/zig-cov
       zig build-obj src/runtime/sancov.zig -lc -OReleaseSafe -femit-bin=$out/lib/zig-cov-rt.o
     '';
-  };
+  } // lib.optionalAttrs linux {
+    # The install phase already compiles both outputs.
+    dontBuild = true;
+  });
 
   # nixpkgs builds MoltenVK against its own, newer SPIRV-Cross, whose extra
   # CompilerMSL options make MoltenVK log "[MVK-BUILD-ERROR] Cereal
@@ -46,23 +49,25 @@ in
     with pkgs;
     [
       zig_0_17
-      zcov
-      zls_0_17 # Zig language server
       pkg-config # build.zig resolves vulkan and glfw3 through it
       shaderc # glslc compiles shaders/ to SPIR-V
       vulkan-headers
       vulkan-loader
-      vulkan-validation-layers # enabled automatically in Debug builds
-      vulkan-tools # vulkaninfo
       glfw
       codebook # spell checker (codebook-lsp), run by devenv test
     ]
-    ++ lib.optionals linux [
+    ++ lib.optionals (!headlessTests) [
+      zcov
+      zls_0_17 # Zig language server
+      vulkan-validation-layers # enabled automatically in Debug builds
+      vulkan-tools # vulkaninfo
+    ]
+    ++ lib.optionals (linux && !headlessTests) [
       xvfb-run # headless runs: xvfb-run -a zig build run
     ]
     ++ lib.optionals darwin [ moltenvk ];
 
-  env = {
+  env = if headlessTests then { } else {
     VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
   }
   // lib.optionalAttrs linux {

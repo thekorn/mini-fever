@@ -10,13 +10,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'devenv.lock', 'devenv.yaml', 'devenv.nix', 'nix/**/*.nix') }}
       - uses: cachix/cachix-action@v18
         with:
           name: devenv
-      - name: Install devenv
-        run: nix profile add nixpkgs#devenv
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            .zig-cache
+            zig-pkg
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'build.zig', 'build.zig.zon') }}
       - name: Run devenv test
-        run: devenv test
+        run: nix run --inputs-from . nixpkgs#devenv -- test
 
   # thekorn-mini is the self-hosted Mac from thekorn/nix-config. Nix is
   # installed there system-wide; devenv comes from the shared Nix store.

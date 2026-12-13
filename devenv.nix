@@ -1,7 +1,10 @@
 { pkgs, lib, ... }:
 
 let
-  common = import ./nix/dev-env.nix { inherit pkgs lib; };
+  common = import ./nix/dev-env.nix {
+    inherit pkgs lib;
+    headlessTests = pkgs.stdenv.hostPlatform.isLinux && builtins.getEnv "GITHUB_ACTIONS" == "true";
+  };
 in
 {
   inherit (common) packages env;
