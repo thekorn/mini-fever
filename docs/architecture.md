@@ -1,0 +1,55 @@
+# Game engine architecture
+
+Mini Fever runs the same Zig simulation and draws the same board on desktop and in a browser. The engine meets the game at two points: the host calls game rules in response to input and elapsed time, and the game hands back colored triangles for the renderer to display.
+
+![Native and browser hosts run the shared World and Scene, then send triangles to Vulkan or WebGL 2 respectively.](architecture.png)
+
+[Editable Excalidraw overview](architecture.excalidraw)
+
+## Who owns a frame?
+
+The **host** keeps a `World` alive across frames. It also keeps the camera, current gesture, pause flag and drawing buffer. Those have different lifetimes: a train survives a mouse release, a drag ends on release, and the scene rewrites the buffer on every draw.
+
+The **game** decides what an action means and what the result looks like:
+
+- [World](../src/sim.zig) creates a region from a seed using [terrain generation](../src/terrain.zig). It owns stations, passenger queues, services, trains and the balance. Each service groups its line, trains and [freight policy](../src/freight.zig). The [industrial economy](../src/economy.zig) tracks production at the mine and factory. [Town lights](../src/light.zig) affect both passenger demand and the glow around stations.
+- [Scene.drawWorld](../src/scene.zig) reads a `*const World` and combines it with the camera and UI. It draws the landscape, route, stations and trains, then places overlays and [lettering](../src/font.zig). It can show a proposed track without adding it to a service.
+
+The **renderer** only needs the resulting geometry. [board.zig](../src/board.zig) defines the shared `Vertex`: three floats for position including depth, then four for color including alpha. A route, a train and a letter all reach the graphics API as triangles. Change the route's glow in the scene; change its price in the simulation. Neither change requires a new shader.
+
+## From Pine End to Highmoor
+
+Start a new game and drag from Pine End to Highmoor. The preview can span many frames. The rest of the diagram follows a successful release through the next draw.
+
+![The host requests a preview, connects the stations on release, updates the world unless paused, draws the scene and submits the populated vertices.](route.png)
+
+[Editable Excalidraw walkthrough](route.excalidraw)
+
+1. **Pick a station.** [Native input](../src/main.zig) and [browser events](../web/game.js) convert window or canvas coordinates to the 1280 × 720 board. Over the map, `Camera.unproject` reverses pan and zoom. `World.stationAt` can now compare the pointer with stations in the 3840 × 2160 region. Pressing on Pine End records its index in `drag_from`. Pressing on empty land starts a pan instead.
+2. **Preview the track.** While the button is down, the scene calls `Route.octilinear` from Pine End to the cursor, snapping to Highmoor when hovered. It draws a translucent route using straight and diagonal segments. No money has changed hands.
+3. **Commit on release.** The native loop or [WebAssembly `release`](../src/web.zig) calls `World.connect`. For a first line the stations must differ. The cost is the track length times the track rate, rounded up, plus 500 for the first train. If funds fall short, the host shows the required amount and the world stays unchanged. Otherwise `connect` spends the money, rebuilds the two-stop line and places its train at Pine End.
+4. **Advance time.** Both hosts cap elapsed time at 0.1 seconds per frame. `World.update(dt)` advances industry, updates town lights and passenger timers, then updates the trains on each open service. Pausing skips this step. You can still build a line and see the train at its starting platform.
+5. **Draw the result.** The host clears the drag on release. The scene now reads the selected service's stored route and layers several strokes to make the track glow. It writes vertices into host memory. The host submits only the populated part of that buffer.
+
+Extending a line uses the same `connect` call but requires an existing end and a new station. You pay only for track. Extending at the start changes where distance zero lies, so `connect` shifts each train's distance to keep it in place. Shift-dragging an end instead uses [endpoint.move](../src/endpoint.zig) to replace that stop.
+
+## Two ways to present the same board
+
+| Stage | Native (`zig build run`) | Browser (`zig build web`) |
+| --- | --- | --- |
+| Start | [main.zig](../src/main.zig) opens a GLFW window. Until play starts, [titleFrame](../src/panel.cpp) calls [drawTitle](../src/title.cpp) in ImGui and the host submits no board vertices. | [index.html](../web/index.html) and [game.js](../web/game.js) start the game in the tab. [web.zig](../src/web.zig) holds the world in WebAssembly memory. |
+| Drive a frame | The loop polls GLFW and detects presses and releases by comparing button states. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the clock for `frame(dt)`. |
+| Build geometry | [frame.draw](../src/frame.zig) calls `drawWorld`, sets the background and returns the vertex count. | `frame` calls `drawWorld` directly and returns the count. `vertexData()` exposes the buffer address. |
+| Present | [vk.zig](../src/vk.zig) copies the vertices, records the Vulkan draw, adds the native UI and presents the image. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
+
+The two hosts translate input separately. A new shortcut needs handling in both. Keeping its rule in `World` lets [simulation tests](../src/sim_test.zig) exercise the same behavior without a window or graphics device.
+
+## Native services run alongside the game
+
+**Music has its own clock.** [audio.zig](../src/audio.zig) opens an SDL3 stream and asks [Player](../src/Player.zig) to compose the score. The main loop publishes the [volume or mute setting](../src/Music.zig) through an atomic target. Only the audio callback advances playback, so pausing trains leaves music running. If audio initialization fails, the game continues silently.
+
+**Debug controls use the running world.** The [Developer panel](../src/panel.cpp) can capture the pointer before map input, add budget and change music settings. The [debug client](../src/debug_client.zig) talks to a [local socket server](../src/debug_server.zig) that the host polls before processing input. It reads counts from the same world and can change state even while simulation time is paused. Set `MINI_FEVER_DEBUG=0` to disable the socket.
+
+**Hot reload replaces drawing code.** Normally [Live.draw](../src/live.zig) points to the built-in `frame.draw`. On Linux and macOS, [tools/live.sh](../tools/live.sh) rebuilds scene and font edits into a shared library. Between frames, `Live.poll` switches to the new `drawScene` only after loading it and finding the symbol. A failed build or load leaves the last working scene active.
+
+The [Frame](../src/frame.zig) passed across that boundary borrows the world and vertex storage and carries camera and UI values. The host keeps the trains, money and camera through a reload. Never retain frame pointers. Restart the watcher for changes to shared layouts, simulation, input, shaders or other host code.

@@ -20,3 +20,4 @@ Choose **Start Game**, then drag from **Pine End** to **Millbank** to launch you
 - [Development setup and Vulkan drivers](docs/development.md)
 - [Hot reload](docs/development.md#hot-reload-on-linux-and-macos), [tests and coverage](docs/development.md#simulation-tests-and-coverage), [code layout](docs/development.md#code-layout)
 - [Live debugging](docs/debugging.md) and [connecting an agent with MCP](docs/debugging.md#connect-an-agent-with-mcp)
+- [Game engine architecture](docs/architecture.md)
