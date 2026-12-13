@@ -70,35 +70,3 @@ pub const Economy = struct {
         if (!e.making()) e.factory_time = 0;
     }
 };
-
-test "production waits for both inputs and resumes when a crate ships" {
-    var e: Economy = .{};
-    try std.testing.expect(!e.dispatch(.ore, 0));
-    e.receive(.miner);
-    try std.testing.expect(!e.dispatch(.miner, capacity - 1));
-    e.update(2.75);
-    try std.testing.expect(!e.dispatch(.ore, 0));
-    e.update(0.25);
-    try std.testing.expect(e.dispatch(.ore, 0));
-    e.receive(.ore);
-    e.update(30);
-    try std.testing.expect(!e.dispatch(.goods, 0));
-    e.receive(.maker);
-    e.update(4.75);
-    try std.testing.expect(!e.dispatch(.goods, 0));
-    e.update(0.25);
-    try std.testing.expectEqual(Economy{ .mined = 1, .made = 1, .goods = 1 }, e);
-    for (1..capacity) |_| {
-        e.receive(.maker);
-        e.receive(.ore);
-    }
-    e.receive(.maker);
-    e.receive(.ore);
-    e.update(30);
-    try std.testing.expectEqual(Economy{ .mined = 1, .made = capacity, .goods = capacity, .workers = 1, .factory_ore = 1 }, e);
-    try std.testing.expect(e.dispatch(.goods, 0));
-    e.update(4);
-    try std.testing.expectEqual(capacity - 1, e.goods);
-    e.update(1);
-    try std.testing.expectEqual(Economy{ .mined = 1, .made = capacity + 1, .goods = capacity }, e);
-}
