@@ -3,6 +3,12 @@
 const std = @import("std");
 const economy = @import("economy.zig");
 
+const starting_budget = 2000;
+const track_rate = 1.0;
+pub const train_price = 500;
+const fare = 25;
+const goods_price = 100;
+
 pub const Vec2 = @Vector(2, f32);
 
 pub fn length(v: Vec2) f32 {
@@ -233,6 +239,7 @@ pub const World = struct {
     train_count: usize = 0,
     rng: std.Random.DefaultPrng,
     industry: economy.Economy = .{},
+    balance: u64 = starting_budget,
     delivered: u32 = 0,
     /// Passengers who gave up because their station was full or their train was removed.
     missed: u32 = 0,
@@ -286,10 +293,23 @@ pub const World = struct {
         return line.isEnd(if (line.has(a)) a else b);
     }
 
+    pub fn addBudget(w: *World) void {
+        w.balance += 1000;
+    }
+
+    pub fn connectionCost(w: *const World, a: usize, b: usize) u64 {
+        const leg = Route.octilinear(w.stations[a].pos, w.stations[b].pos);
+        const track: u64 = @intFromFloat(@ceil(leg.totalLength() * track_rate));
+        return if (w.line == null) track + train_price else track;
+    }
+
     /// Builds a line from `a` to `b` with a train at `a`, or extends the line from one of its
     /// ends to a new station.
     pub fn connect(w: *World, a: usize, b: usize) bool {
         if (!w.canConnect(a, b)) return false;
+        const cost = w.connectionCost(a, b);
+        if (w.balance < cost) return false;
+        w.balance -= cost;
         const stations = w.stations[0..w.station_count];
         if (w.line == null) {
             var line: Line = .{ .len = 2 };
@@ -339,7 +359,8 @@ pub const World = struct {
     /// whichever direction, is furthest around the round trip from the trains already running.
     pub fn addTrain(w: *World) bool {
         const line = &(w.line orelse return false);
-        if (w.train_count == max_trains) return false;
+        if (w.train_count == max_trains or w.balance < train_price) return false;
+        w.balance -= train_price;
         const round_trip = 2 * line.route.totalLength();
         var best: Train = .{};
         var best_gap: f32 = -1;
@@ -458,7 +479,13 @@ pub const World = struct {
             };
             if (!accepts or !t.wagon.contains(load)) continue;
             t.wagon.remove(load);
-            if (load == .goods) here.goods_received += 1 else w.industry.receive(load);
+            if (load == .goods) {
+                here.goods_received += 1;
+                w.balance += goods_price;
+            } else {
+                w.industry.receive(load);
+                if (load == .miner or load == .maker) w.balance += fare;
+            }
             return true;
         }
         for (std.enums.values(economy.Load)) |load| {
@@ -512,6 +539,7 @@ pub const World = struct {
             t.board_timer -= board_interval;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
+                w.balance += fare;
             } else if (w.transfer(t, here, ahead)) {
                 continue;
             } else if (t.riders.full()) {
@@ -543,8 +571,41 @@ fn run(w: *World, seconds: f32) void {
     while (t < seconds) : (t += dt) w.update(dt);
 }
 
+test "budget charges the bent leg and first train together, then only new track" {
+    var w = World.init(1);
+    // 390 straight units and 290 diagonal steps, rounded up once.
+    const opening = 801 + train_price;
+    try std.testing.expectEqual(opening, w.connectionCost(0, 1));
+    w.balance = opening - 1;
+    try std.testing.expect(!w.connect(0, 1));
+    try std.testing.expectEqual(opening - 1, w.balance);
+    try std.testing.expect(w.line == null and w.train_count == 0);
+    w.balance += 1;
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expectEqual(0, w.balance);
+
+    const before = w.trains[0];
+    w.balance = 260;
+    try std.testing.expect(!w.connect(3, 0));
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, w.line.?.stopSlice());
+    try std.testing.expectEqual(before, w.trains[0]);
+    try std.testing.expectEqual(260, w.balance);
+    w.balance += 1;
+    try std.testing.expect(w.connect(3, 0));
+    try std.testing.expectEqual(0, w.balance);
+
+    w.balance = train_price - 1;
+    try std.testing.expect(!w.addTrain());
+    try std.testing.expectEqual(1, w.train_count);
+    try std.testing.expectEqual(train_price - 1, w.balance);
+    w.balance += 1;
+    try std.testing.expect(w.addTrain());
+    try std.testing.expectEqual(0, w.balance);
+}
+
 test "regional stops wait for service and the line can reach them all" {
     var w = World.init(7);
+    w.balance = 30000;
     run(&w, 60);
     for (w.stationSlice(), 0..) |st, i| {
         if (st.regional) try std.testing.expectEqual(0, st.waiting.len);
@@ -562,23 +623,29 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expect(w.connect(0, 3));
     try std.testing.expect(w.connect(3, 4));
     try std.testing.expect(w.connect(4, 1));
+    const remaining = starting_budget - train_price - 261 - 383 - 521;
     run(&w, 3);
+    try std.testing.expectEqual(remaining, w.balance);
     try std.testing.expect(w.trains[0].wagon.contains(.miner));
     try std.testing.expect(w.trains[0].wagon.contains(.maker));
     try std.testing.expectEqual(train_capacity, w.trains[0].riders.len);
     run(&w, 11);
     try std.testing.expect(w.industry.factory_time > 0);
+    try std.testing.expectEqual(remaining + 2 * fare, w.balance);
     try std.testing.expectEqual(0, w.industry.made);
     try std.testing.expectEqual(2, w.trains[0].stop);
     try std.testing.expect(!w.trains[0].moving);
     run(&w, 12);
     try std.testing.expectEqual(1, w.stations[1].goods_received);
     try std.testing.expectEqual(train_capacity, w.delivered);
+    try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
     try std.testing.expectEqual(0, w.missed);
 }
 
 test "a mine fills up until the factory joins, even with three trains" {
     var w = World.init(9);
+    w.addBudget();
+    try std.testing.expectEqual(starting_budget + 1000, w.balance);
     try std.testing.expect(w.connect(3, 0));
     try std.testing.expect(w.addTrain());
     try std.testing.expect(w.addTrain());
@@ -631,6 +698,7 @@ test "the train carries everyone both ways, over several trips when it is full" 
 
 test "only one line, between two different stations" {
     var w = quietWorld();
+    w.balance = 3000;
     try std.testing.expect(!w.connect(0, 0));
     try std.testing.expect(w.connect(1, 0));
     try std.testing.expect(!w.connect(0, 1));
@@ -648,6 +716,7 @@ test "a full station turns new passengers away" {
 
 test "the line grows only from an end, to a station not yet on it" {
     var w = quietWorld();
+    w.balance = 3000;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(!w.connect(1, 0));
     // Dragging from the new station onto an end works as well as from the end.
@@ -706,6 +775,7 @@ test "the train stops at a middle station and only takes passengers going its wa
 
 test "the player adds trains up to the limit, each starting in the biggest gap" {
     var w = quietWorld();
+    w.balance = 4000;
     try std.testing.expect(!w.addTrain());
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
@@ -736,6 +806,7 @@ test "the player adds trains up to the limit, each starting in the biggest gap" 
 
 test "trains that start together spread out around the line" {
     var w = World.init(3);
+    w.balance = 3000;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
     try std.testing.expect(w.addTrain());
@@ -790,6 +861,7 @@ test "boarding takes the oldest matching passenger and preserves the remaining q
 
 test "removing a reverse line counts only riders once and leaves the queue for the next train" {
     var w = quietWorld();
+    w.balance = 3000;
     w.stations[1].waiting.push(.circle);
     w.stations[1].waiting.push(.circle);
     try std.testing.expect(w.connect(1, 0));
