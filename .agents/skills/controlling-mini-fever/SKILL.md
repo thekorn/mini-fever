@@ -1,0 +1,15 @@
+---
+name: controlling-mini-fever
+description: Inspects and controls a running Mini Fever game. Use for live game state, passenger counts, starting, pausing, resuming, adding budget or changing music settings.
+mcpServers:
+  mini-fever:
+    command: uv
+    args: ["run", "${AMP_SKILL_DIR}/../../../tools/mini_fever_mcp.py"]
+    includeTools: [get_state, start, pause, resume, add_budget, set_volume, mute, unmute]
+---
+
+Call `get_state` to inspect the local game. Each call replaces any connected Zig debug client, so wait for an active recording to finish.
+
+If no socket exists, launch the game with `MINI_FEVER_DEBUG=1 zig build run` in the dev shell on the same machine as Amp. If multiple sockets exist, ask which game to target rather than guessing.
+
+When `playing` is false, `start` leaves the title screen. Audio controls work on either screen. After a command, read `get_state` to confirm the change. If `add_budget` loses its reply, check the balance before retrying because each call adds 1000.

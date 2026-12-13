@@ -115,7 +115,11 @@ The game opens no network port. Each opted-in run creates its own private direct
 
 ### Connect an agent with MCP
 
-Run `MINI_FEVER_DEBUG=1 zig build run` in the dev shell. On the same machine, give your MCP client access to [uv](https://docs.astral.sh/uv/) and add this stdio server. Replace `/absolute/path/to/mini-fever` with the repository path from `pwd`. `uv` installs the Python MCP SDK on first use.
+Run `MINI_FEVER_DEBUG=1 zig build run` in the dev shell. Give your MCP client access to [uv](https://docs.astral.sh/uv/) on the same machine. `uv` installs the Python MCP SDK on first use.
+
+**Amp** discovers the `controlling-mini-fever` skill in this repository. Ask “How many passengers are waiting in my running Mini Fever game?” The skill supplies the server configuration, so you can skip the JSON below.
+
+For other MCP clients, add this stdio server. Replace `/absolute/path/to/mini-fever` with the repository path from `pwd`.
 
 ```json
 {
