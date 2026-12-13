@@ -95,14 +95,14 @@ pub fn Passengers(comptime capacity: usize) type {
     };
 }
 
-const Earning = struct { amount: u64 = 0, time: f32 = 0 };
+const Transaction = struct { amount: i64 = 0, time: f32 = 0 };
 
 pub const Station = struct {
     pos: Vec2,
     shape: Shape,
     regional: bool = false,
     goods_received: u32 = 0,
-    earnings: [4]Earning = @splat(.{}),
+    transactions: [4]Transaction = @splat(.{}),
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
     spawn_timer: f32,
@@ -340,9 +340,9 @@ pub const World = struct {
         if (!w.canConnect(a, b)) return false;
         const cost = w.connectionCost(a, b);
         if (w.balance < cost) return false;
-        w.balance -= cost;
         const stations = w.stations[0..w.station_count];
         if (w.line == null) {
+            w.spend(b, cost);
             var line: Line = .{ .len = 2 };
             line.stops[0] = a;
             line.stops[1] = b;
@@ -357,6 +357,7 @@ pub const World = struct {
         const line = &w.line.?;
         const end = if (line.has(a)) a else b;
         const new = if (end == a) b else a;
+        w.spend(new, cost);
         const old_len = line.route.totalLength();
         if (end == line.stops[line.len - 1]) {
             line.stops[line.len] = new;
@@ -391,7 +392,6 @@ pub const World = struct {
     pub fn addTrain(w: *World) bool {
         const line = &(w.line orelse return false);
         if (w.train_count == max_trains or w.balance < train_price) return false;
-        w.balance -= train_price;
         const round_trip = 2 * line.route.totalLength();
         var best: Train = .{};
         var best_gap: f32 = -1;
@@ -412,6 +412,7 @@ pub const World = struct {
                 best_gap = gap;
             }
         };
+        w.spend(line.stops[best.stop], train_price);
         w.trains[w.train_count] = best;
         w.train_count += 1;
         return true;
@@ -499,14 +500,23 @@ pub const World = struct {
         return set;
     }
 
+    fn spend(w: *World, station: usize, cost: u64) void {
+        w.balance -= cost;
+        w.record(&w.stations[station], -@as(i64, @intCast(cost)));
+    }
+
     fn earn(w: *World, here: *Station, amount: u64) void {
         w.balance += amount;
+        w.record(here, @intCast(amount));
+    }
+
+    fn record(w: *const World, here: *Station, amount: i64) void {
         // Combine nearly simultaneous arrivals from different trains into one label.
-        const recent = &here.earnings;
-        if (w.elapsed - recent[0].time < board_interval * 0.75 and recent[0].amount != 0) {
+        const recent = &here.transactions;
+        if (amount > 0 and recent[0].amount > 0 and w.elapsed - recent[0].time < board_interval * 0.75) {
             recent[0].amount += amount;
         } else {
-            std.mem.copyBackwards(Earning, recent[1..], recent[0 .. recent.len - 1]);
+            std.mem.copyBackwards(Transaction, recent[1..], recent[0 .. recent.len - 1]);
             recent[0] = .{ .amount = amount, .time = w.elapsed };
         }
     }
@@ -681,10 +691,12 @@ test "budget charges the bent leg and first train together, then only new track"
     w.balance = opening - 1;
     try std.testing.expect(!w.connect(0, 1));
     try std.testing.expectEqual(opening - 1, w.balance);
+    try std.testing.expectEqual(0, w.stations[1].transactions[0].amount);
     try std.testing.expect(w.line == null and w.train_count == 0);
     w.balance += 1;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expectEqual(0, w.balance);
+    try std.testing.expectEqual(-opening, w.stations[1].transactions[0].amount);
 
     const before = w.trains[0];
     w.balance = 260;
@@ -695,6 +707,7 @@ test "budget charges the bent leg and first train together, then only new track"
     w.balance += 1;
     try std.testing.expect(w.connect(3, 0));
     try std.testing.expectEqual(0, w.balance);
+    try std.testing.expectEqual(-261, w.stations[3].transactions[0].amount);
 
     w.balance = train_price - 1;
     try std.testing.expect(!w.addTrain());
@@ -703,6 +716,8 @@ test "budget charges the bent leg and first train together, then only new track"
     w.balance += 1;
     try std.testing.expect(w.addTrain());
     try std.testing.expectEqual(0, w.balance);
+    const platform = w.line.?.stops[w.trains[1].stop];
+    try std.testing.expectEqual(-train_price, w.stations[platform].transactions[0].amount);
 }
 
 test "regional stops wait for service and the line can reach them all" {
@@ -734,15 +749,15 @@ test "workers, ore and goods share a line with a full passenger train" {
     run(&w, 11);
     try std.testing.expect(w.industry.factory_time > 0);
     try std.testing.expectEqual(remaining + 2 * fare, w.balance);
-    try std.testing.expectEqual(fare, w.stations[3].earnings[0].amount);
-    try std.testing.expectEqual(fare, w.stations[4].earnings[0].amount);
+    try std.testing.expectEqual(fare, w.stations[3].transactions[0].amount);
+    try std.testing.expectEqual(fare, w.stations[4].transactions[0].amount);
     try std.testing.expectEqual(0, w.industry.made);
     try std.testing.expectEqual(2, w.trains[0].stop);
     try std.testing.expect(!w.trains[0].moving);
     run(&w, 12);
     try std.testing.expectEqual(1, w.stations[1].goods_received);
-    try std.testing.expectEqual(goods_price, w.stations[1].earnings[0].amount);
-    try std.testing.expectEqual(fare, w.stations[1].earnings[1].amount);
+    try std.testing.expectEqual(goods_price, w.stations[1].transactions[0].amount);
+    try std.testing.expectEqual(fare, w.stations[1].transactions[1].amount);
     try std.testing.expectEqual(train_capacity, w.delivered);
     try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
     try std.testing.expectEqual(0, w.missed);

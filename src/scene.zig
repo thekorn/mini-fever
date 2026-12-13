@@ -323,7 +323,7 @@ pub const Scene = struct {
         }
         for (0..w.train_count) |k| s.drawTrain(w, k);
         s.camera = .{};
-        // Keep payouts legible at every zoom, clear of queues and workplace boards.
+        // Keep amounts legible at every zoom, clear of queues and workplace boards.
         for (w.stations[0..w.station_count]) |*st| {
             const p = camera.project(st.pos);
             if (!overMap(p)) continue;
@@ -331,13 +331,17 @@ pub const Scene = struct {
             const x = p[0] + side * 92;
             const offset: f32 = if (st.shape.city() and p[1] > top_bar + 120) -26 else 64;
             const y = @min(p[1] + offset, board_size[1] - bottom_bar - 20);
-            for (st.earnings) |earning| {
-                const age = w.elapsed - earning.time;
-                if (earning.amount == 0 or age >= 1.2) break;
+            var next_y = y;
+            for (st.transactions) |transaction| {
+                const age = w.elapsed - transaction.time;
+                if (transaction.amount == 0 or age >= 1.2) break;
                 var buf: [24]u8 = undefined;
-                const amount = std.mem.print(&buf, "+{d}", .{earning.amount}) catch unreachable;
-                const color = fade(mint, @min(1, (1.2 - age) / 0.4));
-                s.text(amount, x, y - age * 78, .{ .size = 14, .bold = true, .color = color, .@"align" = .center, .halo = true });
+                const spent = transaction.amount < 0;
+                const amount = std.mem.print(&buf, "{s}{d}", .{ if (spent) "-" else "+", @abs(transaction.amount) }) catch unreachable;
+                const color = fade(if (spent) coral else mint, @min(1, (1.2 - age) / 0.4));
+                const top = @min(next_y, y - age * 78);
+                s.text(amount, x, top, .{ .size = 14, .bold = true, .color = color, .@"align" = .center, .halo = true });
+                next_y = top - 22;
             }
         }
         s.drawBars(w, ui);
