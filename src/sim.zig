@@ -95,11 +95,14 @@ pub fn Passengers(comptime capacity: usize) type {
     };
 }
 
+const Earning = struct { amount: u64 = 0, time: f32 = 0 };
+
 pub const Station = struct {
     pos: Vec2,
     shape: Shape,
     regional: bool = false,
     goods_received: u32 = 0,
+    earnings: [4]Earning = @splat(.{}),
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
     spawn_timer: f32,
@@ -496,6 +499,18 @@ pub const World = struct {
         return set;
     }
 
+    fn earn(w: *World, here: *Station, amount: u64) void {
+        w.balance += amount;
+        // Combine nearly simultaneous arrivals from different trains into one label.
+        const recent = &here.earnings;
+        if (w.elapsed - recent[0].time < board_interval * 0.75 and recent[0].amount != 0) {
+            recent[0].amount += amount;
+        } else {
+            std.mem.copyBackwards(Earning, recent[1..], recent[0 .. recent.len - 1]);
+            recent[0] = .{ .amount = amount, .time = w.elapsed };
+        }
+    }
+
     fn transfer(w: *World, t: *Train, here: *Station, ahead: std.EnumSet(Shape)) bool {
         const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or ahead.contains(.triangle);
         // Unload before loading so this train can take the output of its own delivery.
@@ -509,10 +524,10 @@ pub const World = struct {
             t.wagon.remove(load);
             if (load == .goods) {
                 here.goods_received += 1;
-                w.balance += goods_price;
+                w.earn(here, goods_price);
             } else {
                 w.industry.receive(load);
-                if (load == .miner or load == .maker) w.balance += fare;
+                if (load == .miner or load == .maker) w.earn(here, fare);
             }
             return true;
         }
@@ -567,7 +582,7 @@ pub const World = struct {
             t.board_timer -= board_interval;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
-                w.balance += fare;
+                w.earn(here, fare);
             } else if (w.transfer(t, here, ahead)) {
                 continue;
             } else if (t.riders.full()) {
@@ -719,11 +734,15 @@ test "workers, ore and goods share a line with a full passenger train" {
     run(&w, 11);
     try std.testing.expect(w.industry.factory_time > 0);
     try std.testing.expectEqual(remaining + 2 * fare, w.balance);
+    try std.testing.expectEqual(fare, w.stations[3].earnings[0].amount);
+    try std.testing.expectEqual(fare, w.stations[4].earnings[0].amount);
     try std.testing.expectEqual(0, w.industry.made);
     try std.testing.expectEqual(2, w.trains[0].stop);
     try std.testing.expect(!w.trains[0].moving);
     run(&w, 12);
     try std.testing.expectEqual(1, w.stations[1].goods_received);
+    try std.testing.expectEqual(goods_price, w.stations[1].earnings[0].amount);
+    try std.testing.expectEqual(fare, w.stations[1].earnings[1].amount);
     try std.testing.expectEqual(train_capacity, w.delivered);
     try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
     try std.testing.expectEqual(0, w.missed);

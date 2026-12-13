@@ -265,7 +265,7 @@ pub const Scene = struct {
         if (style.halo) {
             var under = style;
             under.halo = false;
-            under.color = background;
+            under.color = fade(background, style.color[3]);
             s.strokeText(str, x, top, under, 2.4);
         }
         s.strokeText(str, x, top, style, 1);
@@ -323,6 +323,23 @@ pub const Scene = struct {
         }
         for (0..w.train_count) |k| s.drawTrain(w, k);
         s.camera = .{};
+        // Keep payouts legible at every zoom, clear of queues and workplace boards.
+        for (w.stations[0..w.station_count]) |*st| {
+            const p = camera.project(st.pos);
+            if (!overMap(p)) continue;
+            const side: f32 = if (p[0] > map_center[0]) -1 else 1;
+            const x = p[0] + side * 92;
+            const offset: f32 = if (st.shape.city() and p[1] > top_bar + 120) -26 else 64;
+            const y = @min(p[1] + offset, board_size[1] - bottom_bar - 20);
+            for (st.earnings) |earning| {
+                const age = w.elapsed - earning.time;
+                if (earning.amount == 0 or age >= 1.2) break;
+                var buf: [24]u8 = undefined;
+                const amount = std.mem.print(&buf, "+{d}", .{earning.amount}) catch unreachable;
+                const color = fade(mint, @min(1, (1.2 - age) / 0.4));
+                s.text(amount, x, y - age * 78, .{ .size = 14, .bold = true, .color = color, .@"align" = .center, .halo = true });
+            }
+        }
         s.drawBars(w, ui);
     }
 
