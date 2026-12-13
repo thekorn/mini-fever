@@ -3,6 +3,20 @@ pub const Glow = struct { width: f32, alpha: f32 };
 
 pub const Light = struct {
     points: u32 = 0,
+    disconnected_time: f64 = 0,
+
+    pub fn updateConnection(l: *Light, connected: bool, dt: f32) void {
+        if (connected or l.points == 0) {
+            l.disconnected_time = 0;
+            return;
+        }
+        const seconds_per_point = 5;
+        l.disconnected_time += dt;
+        while (l.disconnected_time >= seconds_per_point and l.points > 0) {
+            l.disconnected_time -= seconds_per_point;
+            l.points -= 1;
+        }
+    }
 
     pub fn arrive(l: *Light) void {
         l.points += 1;

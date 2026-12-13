@@ -58,3 +58,27 @@ test "turning a rider away can lower demand and extinguish the last point" {
     try std.testing.expectEqual(0, town.points);
     try std.testing.expect(town.glow() == null);
 }
+
+test "a disconnected town dims every five seconds until dark" {
+    var town: Light = .{ .points = 30 };
+    for (0..299) |_| town.updateConnection(false, 1.0 / 60.0);
+    try std.testing.expectEqual(30, town.points);
+    town.updateConnection(false, 1.0 / 60.0);
+    try std.testing.expectEqual(1, town.level());
+    town.updateConnection(false, 14);
+    try std.testing.expectEqual(27, town.points);
+    town.updateConnection(false, 1);
+    try std.testing.expectEqual(26, town.points);
+    town.updateConnection(false, 150);
+    try std.testing.expectEqual(0, town.points);
+}
+
+test "reconnecting stops dimming and clears partial time" {
+    var town: Light = .{ .points = 1 };
+    town.updateConnection(false, 4);
+    town.updateConnection(true, 60);
+    town.updateConnection(false, 4);
+    try std.testing.expectEqual(1, town.points);
+    town.updateConnection(false, 1);
+    try std.testing.expect(town.glow() == null);
+}
