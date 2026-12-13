@@ -174,6 +174,45 @@ test "transfers stranded at the mine give up once instead of blocking both lines
     try expect(w.delivered > delivered);
 }
 
+// T2 runs 2 to 1 with two trains. Once both are parked, T2 keeps its track but draws nobody:
+// a circle-town rider for the triangle town 2 is not taken onto T1 to change, and waits at
+// home. Paying one minute resumes one T2 train, which alone carries the rider onward.
+test "a line carries riders while any train runs and none while all are parked" {
+    var w: sim.World = undefined;
+    district(&w);
+    try expect(w.connect(0, 1));
+    w.selected = 1;
+    try expect(w.connect(2, 1));
+    try expect(w.addTrain());
+    w.balance = 0;
+    const trains = w.services[1].trains[0..2];
+    for (trains) |*train| train.cost = .{ .seconds = 60, .waiting = true };
+    try expect(network.carrier(&w, 1) == null);
+    try expect(network.serves(&w, 1, 2));
+    try expect(!network.boards(&w, 2));
+    try expect(!network.reach(&w, 0).contains(.triangle));
+    w.stations[0].waiting.push(.triangle);
+    run(&w, 10);
+    try std.testing.expectEqualSlices(sim.Shape, &.{.triangle}, w.stations[0].waiting.slice());
+    try expect(w.services[0].trains[0].riders.len == 0);
+    try expect(w.missed == 0);
+
+    w.balance = operating.per_minute;
+    run(&w, 1);
+    try expect(w.balance == 0);
+    try expect(!trains[0].cost.parked());
+    try expect(trains[1].cost.parked());
+    try expect(network.carrier(&w, 1) != null);
+    try expect(network.reach(&w, 0).contains(.triangle));
+    for (0..60 * 45) |_| {
+        w.update(1.0 / 60.0);
+        if (w.delivered == 1) break;
+    }
+    try expect(w.delivered == 1);
+    try expect(w.missed == 0);
+    try expect(trains[1].cost.parked());
+}
+
 fn run(w: *sim.World, seconds: u32) void {
     for (0..seconds * 60) |_| w.update(1.0 / 60.0);
 }

@@ -139,10 +139,20 @@ pub fn build(b: *std.Build) void {
         });
         const run_error_log = b.addRunArtifact(runner_check);
         run_error_log.removeEnvironmentVariable("TEST_FILTER");
+        run_error_log.removeEnvironmentVariable("TEST_FAIL_FIRST");
         run_error_log.expectStdErrMatch("[default] (err): runner check: error-level log");
         run_error_log.expectStdErrMatch("\"logs an error but returns success\" - Logged errors");
+        run_error_log.expectStdErrMatch("1 of 2 tests passed");
         run_error_log.expectExitCode(1);
         test_step.dependOn(&run_error_log.step);
+
+        // The test that logs an error counts as failed, so TEST_FAIL_FIRST stops after it.
+        const run_fail_first = b.addRunArtifact(runner_check);
+        run_fail_first.removeEnvironmentVariable("TEST_FILTER");
+        run_fail_first.setEnvironmentVariable("TEST_FAIL_FIRST", "true");
+        run_fail_first.expectStdErrMatch("0 of 1 test passed");
+        run_fail_first.expectExitCode(1);
+        test_step.dependOn(&run_fail_first.step);
 
         const run_warning_log = b.addRunArtifact(runner_check);
         run_warning_log.setEnvironmentVariable("TEST_FILTER", "logs a warning");

@@ -133,7 +133,16 @@ const station_reach = Vec2{ 190, 120 };
 /// How far beside a station its payments rise.
 const amount_offset_x = 92;
 
-/// Waiting riders stand in rows of this many on the board above a city.
+/// A freight wagon hangs this far beside its train's middle, below a level train.
+const wagon_offset = 33;
+const wagon_half_height = 11;
+
+/// How far a queue board stands from its station's center: above a city, and below a
+/// workplace, clear of the wagon of a freight train stopped level beside it.
+const queue_gap_city = station_size + 16;
+const queue_gap_workplace = wagon_offset + wagon_half_height + 4;
+
+/// Waiting riders stand in rows of this many on a station's queue board.
 const queue_columns = 6;
 /// Distance between neighboring riders on the queue board.
 const queue_pitch = 15.0;
@@ -146,10 +155,11 @@ fn queueBoardHalfSize(count: usize) Vec2 {
 }
 
 comptime {
-    // A full city's queue board, with its border, must stay inside the reach that keeps it
-    // drawn near the screen edge, and clear of the payments rising beside the city.
+    // A full queue board with its border, on either side of its station, must stay inside the
+    // reach that keeps it drawn near the screen edge, and clear of the payments beside it.
     const full = queueBoardHalfSize(sim.station_capacity);
-    assert(station_size + 16 + 2 * full[1] + 1.5 <= station_reach[1]);
+    assert(queue_gap_city < queue_gap_workplace);
+    assert(queue_gap_workplace + 2 * full[1] + 1.5 <= station_reach[1]);
     assert(full[0] + 1.5 < amount_offset_x);
 }
 
@@ -231,7 +241,7 @@ pub const Scene = struct {
 
     /// Starts a new shape in front of everything drawn so far.
     fn layer(s: *Scene) void {
-        s.z -= 1.0 / 400_000.0;
+        s.z -= board.layer_depth_step;
     }
 
     /// Whether `count` more vertices fit. A full buffer means the frame outgrew its storage:
@@ -683,10 +693,10 @@ pub const Scene = struct {
         s.drawLineChips(w, i, .{ chips_left, name_y + 7 });
         if (st.shape.city()) {
             s.drawGoodsReceived(st);
-            s.drawQueueBoard(st);
         } else {
             s.drawWorkplaceBoard(w.industry, st.pos, st.shape == .mine);
         }
+        s.drawQueueBoard(st);
     }
 
     /// The invitation, town light, crowding, and drag highlight behind a station.
@@ -861,16 +871,19 @@ pub const Scene = struct {
         });
     }
 
-    /// Waiting passengers stand on a platform board above the station.
+    /// Waiting passengers stand on a platform board above a city. Riders changing trains at a
+    /// mine or the factory stand below it instead, since its name and board fill the space above.
     fn drawQueueBoard(s: *Scene, st: *const sim.Station) void {
-        assert(st.shape.city());
         const n = st.waiting.len;
         if (n == 0) return;
         assert(n <= sim.station_capacity);
         const half_size = queueBoardHalfSize(n);
         const half_len = half_size[0];
         const half_height = half_size[1];
-        const center = st.pos - Vec2{ 0, station_size + 16 + half_height };
+        const center = if (st.shape.city())
+            st.pos - Vec2{ 0, queue_gap_city + half_height }
+        else
+            st.pos + Vec2{ 0, queue_gap_workplace + half_height };
         const edge = if (n >= sim.station_capacity - 1) coral else if (n >= 8) amber else border;
         s.roundRect(center, .{ 1, 0 }, half_len + 1.5, half_height + 1.5, 7, edge);
         s.roundRect(center, .{ 1, 0 }, half_len, half_height, 6, panel);
@@ -943,9 +956,10 @@ pub const Scene = struct {
         if (t.wagon.count() > 0) {
             const half = @as(f32, @floatFromInt(t.wagon.count())) * 8;
             const side = if (pose.dir[0] < 0) pose.dir else -pose.dir;
-            const center = pose.pos + Vec2{ side[1], -side[0] } * splat(33 + half * @abs(front[1]));
-            s.roundRect(center, .{ 1, 0 }, half + 5, 11, 6, white);
-            s.roundRect(center, .{ 1, 0 }, half + 3, 9, 4, casing);
+            const reach = wagon_offset + half * @abs(front[1]);
+            const center = pose.pos + Vec2{ side[1], -side[0] } * splat(reach);
+            s.roundRect(center, .{ 1, 0 }, half + 5, wagon_half_height, 6, white);
+            s.roundRect(center, .{ 1, 0 }, half + 3, wagon_half_height - 2, 4, casing);
             var loads = t.wagon.iterator();
             var offset = 8 - half;
             while (loads.next()) |load| : (offset += 16) {

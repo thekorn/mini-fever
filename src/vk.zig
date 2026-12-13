@@ -1,5 +1,6 @@
 //! Vulkan renderer for flat 2D geometry: each frame it draws one list of colored triangles,
-//! with 4x multisampling for smooth edges. Uses Vulkan 1.3 dynamic rendering.
+//! with 4x multisampling for smooth edges where the device supports it. Uses Vulkan 1.3
+//! dynamic rendering.
 const std = @import("std");
 const assert = std.debug.assert;
 const builtin = @import("builtin");
@@ -13,8 +14,59 @@ const log = std.log.scoped(.vk);
 const frames_in_flight = 2;
 const max_images = 8;
 /// Each shape is drawn at its own depth and the depth test rejects equal depths, so a
-/// translucent shape whose triangles overlap still blends only once.
-const depth_format = c.VK_FORMAT_D32_SFLOAT;
+/// translucent shape whose triangles overlap still blends only once. These are the depth
+/// formats in order of preference, and Vulkan requires every device to support at least one
+/// of them as an attachment. The only other required format, D16_UNORM, steps by 1/65535,
+/// which is coarser than a scene layer, so later shapes would tie with earlier ones and fail
+/// the depth test.
+const depth_formats = [_]c.VkFormat{ c.VK_FORMAT_D32_SFLOAT, c.VK_FORMAT_X8_D24_UNORM_PACK32 };
+comptime {
+    // Both formats step by about 2^-24 near a depth of 1. Two steps per layer keep rounding
+    // of the f32 depth from merging neighboring layers.
+    const unorm24_step = 1.0 / @as(f32, (1 << 24) - 1);
+    assert(board.layer_depth_step >= 2 * unorm24_step);
+}
+
+/// The multisampled color image and the depth image. Both are only drawn into and never
+/// stored, so they can stay in transient memory.
+const msaa_usage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+    c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+const depth_usage = c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+    c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+
+/// What the scene and ImGui pipelines bake in. Each swapchain picks it again, since its
+/// color format decides which sample counts are possible.
+const AttachmentSetup = struct {
+    color_format: c.VkFormat,
+    depth_format: c.VkFormat,
+    samples: c.VkSampleCountFlagBits,
+};
+
+const Depth = struct {
+    format: c.VkFormat,
+    samples: c.VkSampleCountFlagBits,
+};
+
+/// Prefers 4x multisampling with any depth format to 1x with the first one: smooth edges are
+/// visible, and both formats resolve every layer. `color_counts` and `depth_counts` are the
+/// sample counts that the color image and each of depth_formats support; 0 means unsupported.
+fn pickDepth(
+    color_counts: c.VkSampleCountFlags,
+    depth_counts: [depth_formats.len]c.VkSampleCountFlags,
+) ?Depth {
+    const preferred = [_]c.VkSampleCountFlagBits{
+        c.VK_SAMPLE_COUNT_4_BIT,
+        c.VK_SAMPLE_COUNT_1_BIT,
+    };
+    for (preferred) |samples| {
+        for (depth_formats, depth_counts) |format, counts| {
+            if (color_counts & counts & samples != 0) {
+                return .{ .format = format, .samples = samples };
+            }
+        }
+    }
+    return null;
+}
 
 /// An offscreen image the renderer draws into each frame.
 const Attachment = struct {
@@ -144,7 +196,10 @@ pub const Renderer = struct {
     device: c.VkDevice = null,
     queue: c.VkQueue = null,
     queue_family: u32 = 0,
-    samples: c.VkSampleCountFlagBits = c.VK_SAMPLE_COUNT_1_BIT,
+    /// Chosen together for each swapchain, so that the color and depth images both support
+    /// the sample count. Unset until the first swapchain exists.
+    samples: c.VkSampleCountFlagBits = 0,
+    depth_format: c.VkFormat = c.VK_FORMAT_UNDEFINED,
 
     /// The device can view an sRGB swapchain image as UNORM (VK_KHR_swapchain_mutable_format).
     mutable_format: bool = false,
@@ -209,7 +264,15 @@ pub const Renderer = struct {
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
             .pColorAttachmentFormats = &r.draw_format,
-            .depthAttachmentFormat = depth_format,
+            .depthAttachmentFormat = r.depth_format,
+        };
+    }
+
+    fn attachmentSetup(r: *const Renderer) AttachmentSetup {
+        return .{
+            .color_format = r.draw_format,
+            .depth_format = r.depth_format,
+            .samples = r.samples,
         };
     }
 
@@ -313,9 +376,6 @@ pub const Renderer = struct {
             best_score = score;
             r.physical = pd;
             r.queue_family = family;
-            const counts = props.limits.framebufferColorSampleCounts;
-            r.samples = c.VK_SAMPLE_COUNT_1_BIT;
-            if (counts & c.VK_SAMPLE_COUNT_4_BIT != 0) r.samples = c.VK_SAMPLE_COUNT_4_BIT;
             log.info("using {s}", .{std.mem.sliceTo(&props.deviceName, 0)});
         }
         if (r.physical == null) return error.NoSuitableGpu;
@@ -408,6 +468,12 @@ pub const Renderer = struct {
         }
         r.surface_format = chosen;
         r.draw_format = draw_format;
+        const depth = try r.chooseDepth();
+        if (depth.format != r.depth_format or depth.samples != r.samples) {
+            log.info("depth format {d} at {d}x", .{ depth.format, depth.samples });
+        }
+        r.depth_format = depth.format;
+        r.samples = depth.samples;
         r.extent = r.chooseExtent(caps);
 
         if (caps.minImageCount > max_images) return error.TooManySwapchainImages;
@@ -464,19 +530,53 @@ pub const Renderer = struct {
             );
         }
         try r.createSwapchainImages();
-        const transient = c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
         r.msaa = try r.createAttachment(
             r.draw_format,
-            c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | transient,
+            msaa_usage,
             c.VK_IMAGE_ASPECT_COLOR_BIT,
             r.samples,
         );
         r.depth = try r.createAttachment(
-            depth_format,
-            c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | transient,
+            r.depth_format,
+            depth_usage,
             c.VK_IMAGE_ASPECT_DEPTH_BIT,
             r.samples,
         );
+    }
+
+    /// Picks for the current color format, since a rebuild can change it and with it the
+    /// sample counts the multisampled color image allows.
+    fn chooseDepth(r: *const Renderer) !Depth {
+        const color_counts = try r.attachmentSampleCounts(r.draw_format, msaa_usage);
+        var depth_counts: [depth_formats.len]c.VkSampleCountFlags = undefined;
+        for (depth_formats, &depth_counts) |format, *counts| {
+            counts.* = try r.attachmentSampleCounts(format, depth_usage);
+        }
+        return pickDepth(color_counts, depth_counts) orelse error.NoDepthFormat;
+    }
+
+    /// Returns the sample counts of a 2D attachment image in `format`, or 0 when the device
+    /// cannot create one with `usage`.
+    fn attachmentSampleCounts(
+        r: *const Renderer,
+        format: c.VkFormat,
+        usage: c.VkImageUsageFlags,
+    ) !c.VkSampleCountFlags {
+        var props: c.VkImageFormatProperties = undefined;
+        const result = c.vkGetPhysicalDeviceImageFormatProperties(
+            r.physical,
+            format,
+            c.VK_IMAGE_TYPE_2D,
+            c.VK_IMAGE_TILING_OPTIMAL,
+            usage,
+            0,
+            &props,
+        );
+        if (result == c.VK_ERROR_FORMAT_NOT_SUPPORTED) return 0;
+        try check(result);
+        // Vulkan allows single sampling in every supported attachment format.
+        assert(props.sampleCounts & c.VK_SAMPLE_COUNT_1_BIT != 0);
+        return props.sampleCounts;
     }
 
     /// An sRGB image needs a mutable view or a byte copy to avoid encoding the colors twice.
@@ -640,20 +740,19 @@ pub const Renderer = struct {
     /// must not draw again.
     fn recreateSwapchain(r: *Renderer) !void {
         try check(c.vkDeviceWaitIdle(r.device));
-        const previous = r.draw_format;
+        const previous = r.attachmentSetup();
         r.destroySwapchainResources();
         try r.createSwapchain();
-        if (r.draw_format != previous) try r.changeFormat(previous);
+        if (!std.meta.eql(r.attachmentSetup(), previous)) try r.changeAttachments(previous);
         r.resized = false;
     }
 
-    /// The pipelines bake in the color attachment format, so a new format replaces them.
-    /// Runs on an idle device.
-    fn changeFormat(r: *Renderer, previous: c.VkFormat) !void {
-        assert(r.draw_format != previous);
-        log.info("drawing format changed from {d} to {d}", .{ previous, r.draw_format });
+    /// The pipelines bake in the attachment formats and sample count, so a change replaces
+    /// them. Runs on an idle device.
+    fn changeAttachments(r: *Renderer, previous: AttachmentSetup) !void {
+        assert(!std.meta.eql(r.attachmentSetup(), previous));
         try r.createPipeline();
-        if (!r.panel_ready) return; // ensurePanel builds it for the current format.
+        if (!r.panel_ready) return; // ensurePanel builds it for the current attachments.
         panel.setRendering(r, r.renderingInfo()) catch |err| {
             // The overlay has no pipeline now, so release it rather than leave it drawable.
             panel.deinit();
@@ -706,10 +805,12 @@ pub const Renderer = struct {
         r.layout = layout;
     }
 
-    /// Builds the pipeline for the current swapchain format and sample count, replacing
+    /// Builds the pipeline for the current attachment formats and sample count, replacing
     /// the previous one only once the new one exists.
     fn createPipeline(r: *Renderer) !void {
         assert(r.layout != null);
+        assert(r.depth_format != c.VK_FORMAT_UNDEFINED);
+        assert(r.samples != 0);
         const vert = try r.createShader(&vert_spv);
         defer c.vkDestroyShaderModule(r.device, vert, null);
         const frag = try r.createShader(&frag_spv);

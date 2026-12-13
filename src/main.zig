@@ -24,12 +24,23 @@ var player = @import("Player.zig"){};
 var vertex_storage: [board_view.vertex_count_max]scene.Vertex = undefined;
 /// Wheel steps the scroll callback collected since a frame last took them.
 var scroll_steps: f32 = 0;
+/// The window lost focus since a frame last checked. GLFW then releases every held button,
+/// which is not the player letting go.
+var focus_lost = false;
 var quitting = std.atomic.Value(bool).init(false);
 
 /// How long a rejected purchase stays on screen, unless the balance covers it sooner.
 const notice_duration_s = 3;
 /// Caps one frame's step, so a stall does not jump the simulation ahead.
 const frame_dt_s_max = 0.1;
+/// Bounds the wait for events while minimized to one frame at 60 Hz. The debug server takes one
+/// command per frame and counts its quit timeout in frames, so both keep their visible timing.
+const hidden_wait_s_max = 1.0 / 60.0;
+
+comptime {
+    // A shorter wait than the step cap means minimized frames still advance in real time.
+    assert(hidden_wait_s_max < frame_dt_s_max);
+}
 
 fn requestExit(_: std.posix.SIG) callconv(.c) void {
     quitting.store(true, .monotonic);
@@ -37,6 +48,11 @@ fn requestExit(_: std.posix.SIG) callconv(.c) void {
 
 fn onScroll(_: ?*c.GLFWwindow, _: f64, y_steps: f64) callconv(.c) void {
     scroll_steps += @floatCast(y_steps);
+}
+
+fn onFocus(_: ?*c.GLFWwindow, focused: c_int) callconv(.c) void {
+    // Latch the loss, so focusing back before the next poll still cancels the gesture.
+    if (focused == c.GLFW_FALSE) focus_lost = true;
 }
 
 /// Native startup: opens the window, renderer, audio, and debug socket, then hands them to the
@@ -88,6 +104,7 @@ fn createWindow() !*c.GLFWwindow {
     c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
     c.glfwSetInputMode(window, c.GLFW_STICKY_KEYS, c.GLFW_TRUE);
     _ = c.glfwSetScrollCallback(window, onScroll);
+    _ = c.glfwSetWindowFocusCallback(window, onFocus);
     return window;
 }
 
@@ -134,8 +151,24 @@ fn run(native: Native, game: *Game) !void {
         const dt_s: f32 = @floatCast(@min(now_s - last_time_s, frame_dt_s_max));
         last_time_s = now_s;
 
-        // Sample sticky controls on both screens so title input never becomes a map gesture.
-        const controls = controls_held.sample(window);
+        // Consume sticky input even while minimized so it cannot replay on restore.
+        var controls = controls_held.sample(window);
+        const hidden = windowHidden(window);
+        if (focus_lost or hidden) {
+            // Cancel before moving the camera or interpreting releases synthesized by GLFW.
+            game.gesture = .{};
+            title_ui.active = null;
+            controls.buttons = .initFill(.none);
+            scroll_steps = 0;
+            focus_lost = false;
+        }
+        if (hidden) {
+            // Nothing can be seen or clicked, so only the simulation moves on until a restore.
+            if (playing) advance(window, game, &score_shown, dt_s);
+            c.glfwWaitEventsTimeout(hidden_wait_s_max);
+            continue;
+        }
+
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) {
             c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         }
@@ -176,9 +209,7 @@ fn playFrame(
     });
     scroll_steps = 0;
 
-    // Simulation.
-    if (!game.paused) game.world.update(input.dt_s);
-    showScore(native.window, score_shown, &game.world);
+    advance(native.window, game, score_shown, input.dt_s);
 
     // Drawing.
     if (native.live.dir.len != 0) native.live.poll();
@@ -190,6 +221,26 @@ fn playFrame(
     };
     const vertex_count = native.live.draw(&view);
     try native.renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
+}
+
+/// Steps the simulation unless paused and keeps the score in the window title current.
+fn advance(window: *c.GLFWwindow, game: *Game, score_shown: *?Score, dt_s: f32) void {
+    assert(dt_s >= 0);
+    assert(dt_s <= frame_dt_s_max);
+    if (!game.paused) game.world.update(dt_s);
+    showScore(window, score_shown, &game.world);
+}
+
+/// A minimized window has nothing to draw. Some platforms shrink its framebuffer to zero.
+/// Others, such as X11, keep the size and only flag the window, yet rendering still costs a
+/// full frame there.
+fn windowHidden(window: *c.GLFWwindow) bool {
+    if (c.glfwGetWindowAttrib(window, c.GLFW_ICONIFIED) == c.GLFW_TRUE) return true;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.glfwGetFramebufferSize(window, &width, &height);
+    if (width == 0) return true;
+    return height == 0;
 }
 
 /// The state of one game on the map. A restart resets all of it except the pause.

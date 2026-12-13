@@ -71,7 +71,6 @@ pub fn main(init: std.process.Init) !void {
             continue;
         }
 
-        var status = Status.pass;
         slowest.startTiming(io);
 
         const is_unnamed_test = isUnnamed(t);
@@ -113,7 +112,8 @@ pub fn main(init: std.process.Init) !void {
         // fails the run but already has its own report.
         const logged_errors = log_err_count > log_err_count_before;
 
-        if (std.testing.allocator_instance.deinit() > 0) {
+        const leaked = std.testing.allocator_instance.deinit() > 0;
+        if (leaked) {
             leak += 1;
             Printer.status(
                 .fail,
@@ -130,16 +130,9 @@ pub fn main(init: std.process.Init) !void {
             );
         }
 
-        if (result) |_| {
-            pass += 1;
-        } else |err| switch (err) {
-            error.SkipZigTest => {
-                skip += 1;
-                status = .skip;
-            },
+        if (result) |_| {} else |err| switch (err) {
+            error.SkipZigTest => {},
             else => {
-                status = .fail;
-                fail += 1;
                 Printer.status(
                     .fail,
                     "\n{s}\n\"{s}\" - {s}\n{s}\n",
@@ -148,10 +141,16 @@ pub fn main(init: std.process.Init) !void {
                 if (@errorReturnTrace()) |trace| {
                     std.debug.dumpErrorReturnTrace(trace);
                 }
-                if (env.fail_first) {
-                    break;
-                }
             },
+        }
+
+        // One status per test drives the counters, the printed line and TEST_FAIL_FIRST, so a
+        // test that leaks or logs an error cannot count as passed or skipped.
+        const status = testStatus(result, .{ .leaked = leaked, .logged_errors = logged_errors });
+        switch (status) {
+            .pass => pass += 1,
+            .fail => fail += 1,
+            .skip => skip += 1,
         }
 
         if (env.verbose) {
@@ -159,6 +158,11 @@ pub fn main(init: std.process.Init) !void {
             Printer.status(status, "{s} ({d:.2}ms)\n", .{ friendly_name, ms });
         } else {
             Printer.status(status, ".", .{});
+        }
+
+        if (status == .fail) {
+            // Breaking out still runs the teardown hooks and their leak check below.
+            if (env.fail_first) break;
         }
     }
 
@@ -231,7 +235,6 @@ const Printer = struct {
             .pass => std.debug.print("\x1b[32m", .{}),
             .fail => std.debug.print("\x1b[31m", .{}),
             .skip => std.debug.print("\x1b[33m", .{}),
-            else => {},
         }
         std.debug.print(format ++ "\x1b[0m", args);
     }
@@ -241,7 +244,6 @@ const Status = enum {
     pass,
     fail,
     skip,
-    text,
 };
 
 const SlowTracker = struct {
@@ -360,6 +362,21 @@ pub const panic = std.debug.FullPanic(struct {
         std.debug.defaultPanic(msg, first_trace_addr);
     }
 }.panicFn);
+
+// A leak or an error-level log fails a test whatever it returned, including SkipZigTest.
+fn testStatus(
+    result: anyerror!void,
+    checks: struct { leaked: bool, logged_errors: bool },
+) Status {
+    if (checks.leaked) return .fail;
+    if (checks.logged_errors) return .fail;
+    if (result) |_| {
+        return .pass;
+    } else |err| {
+        if (err == error.SkipZigTest) return .skip;
+        return .fail;
+    }
+}
 
 fn isUnnamed(t: std.lang.TestFn) bool {
     const marker = ".test_";

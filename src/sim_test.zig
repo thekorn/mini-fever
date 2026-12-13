@@ -482,23 +482,21 @@ test "only one line, between two different stations" {
     try std.testing.expect(w.connect(0, 1));
 }
 
-/// Opens a line from `from` to `to` whose train stays at `from`, unpaid, so riders pile up
-/// at `to` while a train still serves it. A line without trains would send no riders.
-fn parkedLine(w: *World, from: usize, to: usize) !void {
-    try std.testing.expect(w.connect(from, to));
-    w.balance = 0;
-    w.services[w.selected].trains[0].cost.seconds = 60;
+/// Send a rush of riders to station 0 before the first train arrives from station 1.
+fn rush(w: *World, count: usize) void {
+    for (0..count) |_| {
+        w.stations[0].spawn_timer = 0;
+        w.update(1.0 / 60.0);
+    }
 }
 
 test "riders want only towns the line reaches, and a full station turns them away" {
     var w: World = undefined;
     w.init(7);
-    // Nobody collects them.
-    try parkedLine(&w, 1, 0);
-    run(&w, 120);
-    try std.testing.expect(w.services[0].trains[0].cost.parked());
+    try std.testing.expect(w.connect(1, 0));
+    rush(&w, sim.station_capacity + 1);
     try std.testing.expect(w.stations[0].waiting.full());
-    try std.testing.expect(w.missed > 0);
+    try std.testing.expectEqual(1, w.missed);
     for (w.stations[0].waiting.slice()) |dest| try std.testing.expectEqual(.square, dest);
     try std.testing.expectEqual(0, w.stations[2].waiting.len);
 }
@@ -507,19 +505,18 @@ test "a rider whose town left the line gives up their place to a new one" {
     var w: World = undefined;
     fixedWorld(&w);
     for (0..sim.station_capacity) |_| w.stations[0].waiting.push(.triangle);
-    try parkedLine(&w, 1, 0);
-    run(&w, 10);
+    try std.testing.expect(w.connect(1, 0));
+    rush(&w, 3);
     const board = w.stations[0].waiting.slice();
     const arrived = std.mem.countScalar(Shape, board, .square);
-    try std.testing.expect(arrived > 0);
+    try std.testing.expectEqual(3, arrived);
     try std.testing.expectEqual(sim.station_capacity, board.len);
     try std.testing.expectEqual(arrived, w.missed);
 
-    // A town the line reaches again keeps its riders. The train stays parked.
+    // A town the line reaches again keeps its riders.
     w.balance = 2000;
     try std.testing.expect(w.connect(0, 2));
-    w.balance = 0;
-    run(&w, 10);
+    rush(&w, 3);
     const remaining = std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle);
     try std.testing.expectEqual(sim.station_capacity - arrived, remaining);
 }

@@ -165,6 +165,35 @@ test "a busy freight line fits the frame and draws later layers in front" {
     try std.testing.expect(depth < frame[0].pos[2]);
 }
 
+test "riders changing trains at a mine or the factory appear on the map" {
+    // Seed 42 links cities 0 and 1 through the hub, whose queue reached three riders after
+    // 11.55 s at the mine and 17.10 s at the factory while the frame drew no trace of them.
+    const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
+    defer std.testing.allocator.free(vertices);
+    for ([_]sim.Shape{ .mine, .factory }, [_]usize{ 3, 4 }) |shape, hub| {
+        var world: sim.World = undefined;
+        world.init(42);
+        world.balance = 1_000_000;
+        try std.testing.expectEqual(shape, world.stations[hub].shape);
+        try std.testing.expect(world.connect(0, hub));
+        world.selected = 1;
+        try std.testing.expect(world.connect(hub, 1));
+        for (0..60 * 20) |_| {
+            if (world.stations[hub].waiting.len >= 3) break;
+            world.update(1.0 / 60.0);
+        }
+        try std.testing.expectEqual(3, world.stations[hub].waiting.len);
+
+        var scene: Scene = .{ .vertices = vertices };
+        scene.drawWorld(&world, paused_ui, .{});
+        const with_riders = scene.len;
+        world.stations[hub].waiting.len = 0;
+        scene = .{ .vertices = vertices };
+        scene.drawWorld(&world, paused_ui, .{});
+        try std.testing.expect(scene.len < with_riders);
+    }
+}
+
 fn fitCamera() Camera {
     var camera: Camera = .{};
     camera.update(1, map_center, -30, .{ 0, 0 });

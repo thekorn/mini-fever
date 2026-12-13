@@ -19,6 +19,10 @@ comptime {
     assert(vertex_count_max * @sizeOf(Vertex) <= 16 << 20);
 }
 
+/// How much closer each scene shape is drawn than the one before. The renderer only uses depth
+/// formats fine enough to keep every step apart.
+pub const layer_depth_step: f32 = 1.0 / 400_000.0;
+
 pub const Color = [4]f32;
 pub const pick_radius = 34;
 pub const top_bar = 56;

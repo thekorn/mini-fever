@@ -1,6 +1,5 @@
 //! Two selectable lines. When both are open, exactly one station serves both.
-//! Track decides what the player can build and edit; only a line with a train carries
-//! passengers, so a line whose trains were all retired is track alone until one is bought.
+//! Track decides what the player can build and edit. Only running trains carry passengers.
 const std = @import("std");
 const sim = @import("sim.zig");
 const transfer = @import("transfer.zig");
@@ -14,12 +13,16 @@ pub fn serves(w: *const sim.World, service: usize, station: usize) bool {
 }
 
 /// The service's line while at least one train runs on it, for passenger routing.
+/// A fully parked line attracts no new riders or transfers until a train is paid.
 pub fn carrier(w: *const sim.World, service: usize) ?*const sim.Line {
     const s = &w.services[service];
-    if (s.train_count == 0) return null;
-    // Removing a line removes its trains.
-    std.debug.assert(s.line != null);
-    return &s.line.?;
+    for (s.trainSlice()) |*train| {
+        if (train.cost.parked()) continue;
+        // Removing a line removes its trains.
+        std.debug.assert(s.line != null);
+        return &s.line.?;
+    }
+    return null;
 }
 
 /// Whether a running train calls at `station`, so its town sends riders and stays lit.

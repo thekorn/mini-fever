@@ -20,7 +20,7 @@ The icons beside each train show its separate wagon: a person for each worker, a
 
 You start with **2,000**. Track costs 1 per map unit along the bends, rounded up for each new connection. Each train costs 500. Drag onto a station to preview the price in the footer before releasing. Opening a line includes its first train. The four stops above cost at most 1,700 altogether, leaving at least 300. Removing a line gives no refund.
 
-Each train also costs **70 for every minute** it runs, taken from the budget a minute at a time. The footer shows what the selected line's trains cost together. A train the budget cannot pay finishes its trip to an end of the line and waits there, dark inside an amber outline, until the budget covers its minute. Waiting costs nothing. A busy train earns about ten times its cost.
+Each train also costs **70 for every minute** it runs, taken from the budget a minute at a time. The footer shows what the selected line's trains cost together. A train the budget cannot pay finishes its trip to an end of the line and waits there, dark inside an amber outline, until the budget covers its minute. Waiting costs nothing. A waiting train keeps its riders and freight but takes on no more, and while all of a line's trains wait, its towns send nobody to ride it. A busy train earns about ten times its cost.
 
 Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a city. Ore earns nothing on its own. If you run short, wait for deliveries, restart with R, or click **Budget +1000** in the Developer panel, even while paused.
 

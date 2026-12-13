@@ -867,6 +867,9 @@ pub const World = struct {
         train.timer += dt;
         train.cost.tick(dt, &w.balance);
         if (train.moving) return train.advance(line);
+        // A train waiting for its running cost keeps its riders and wagon but takes on no
+        // passengers or freight until it is paid. It then boards afresh before leaving.
+        if (train.cost.parked()) return;
 
         train.board_timer += dt;
         if (!w.boardingDone(index.service, train)) return;

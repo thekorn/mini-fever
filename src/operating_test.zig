@@ -108,6 +108,62 @@ test "a train parked at a terminal stays parked when the line extends past it" {
     try std.testing.expectEqual(0, train.stop);
 }
 
+test "a parked train takes on nobody and draws no riders until it is paid" {
+    // Seed 9 parks the train at 0 with 27 left; 0 and 7 are both circles, so nobody rides.
+    // Extending 7 to 1 adds a square town, which used to fill the parked train and its towns.
+    var w: sim.World = undefined;
+    w.init(9);
+    try std.testing.expect(w.connect(0, 7));
+    for (0..1400 * 60) |_| w.update(1.0 / 60.0);
+    const train = &w.services[0].trains[0];
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expectEqual(0, train.stop);
+    w.balance += 2000;
+    try std.testing.expect(w.connect(7, 1));
+    try std.testing.expectEqual(34, w.balance);
+    // Riders already aboard stay, even one whose town no longer lies on the line.
+    train.riders.push(.square);
+    train.riders.push(.triangle);
+    for (0..120 * 60) |_| w.update(1.0 / 60.0);
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expectEqualSlices(sim.Shape, &.{ .square, .triangle }, train.riders.slice());
+    try std.testing.expectEqual(34, w.balance);
+    try std.testing.expectEqual(0, w.missed);
+    for (w.stationSlice()) |*station| try std.testing.expectEqual(0, station.waiting.len);
+
+    // Paying boards afresh: the rider for the lost town gives up, then the train leaves.
+    w.balance += operating.per_minute - 34;
+    for (0..60) |_| w.update(1.0 / 60.0);
+    try std.testing.expectEqual(0, w.balance);
+    try std.testing.expect(train.moving);
+    try std.testing.expectEqualSlices(sim.Shape, &.{.square}, train.riders.slice());
+    try std.testing.expectEqual(1, w.missed);
+}
+
+test "a parked train at the mine loads no ore until it is paid" {
+    var w: sim.World = undefined;
+    w.init(1);
+    try std.testing.expect(w.connect(3, 4));
+    w.balance = 0;
+    const train = &w.services[0].trains[0];
+    train.cost.seconds = 60;
+    for (0..2 * 60) |_| w.update(1.0 / 60.0);
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expectEqual(0, train.stop);
+
+    w.industry.ore = 1;
+    for (0..10 * 60) |_| w.update(1.0 / 60.0);
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expect(!train.wagon.contains(.ore));
+    try std.testing.expectEqual(1, w.industry.ore);
+
+    w.balance = operating.per_minute;
+    for (0..60) |_| w.update(1.0 / 60.0);
+    try std.testing.expect(train.moving);
+    try std.testing.expect(train.wagon.contains(.ore));
+    try std.testing.expectEqual(0, w.industry.ore);
+}
+
 test "the README opening buys a full fleet without parking for ten minutes" {
     for (1..31) |seed| {
         var w: sim.World = undefined;

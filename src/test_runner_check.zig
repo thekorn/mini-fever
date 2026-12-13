@@ -1,7 +1,7 @@
 // Fixture for the test runner check in build.zig, not part of the game tests.
 // The pinned Zig runner fails a run when a test logs at error level, even if every test
-// returns success. build.zig runs this file through src/test_runner.zig twice: the whole
-// file must fail, and the warning test alone, selected with TEST_FILTER, must pass.
+// returns success. The full run and the fail-first run must both fail, and the warning
+// test alone, selected with TEST_FILTER, must pass.
 
 const std = @import("std");
 
