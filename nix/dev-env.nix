@@ -43,9 +43,13 @@ in
     VK_ICD_FILENAMES = "${pkgs.moltenvk}/share/vulkan/icd.d/MoltenVK_icd.json";
   };
 
+  # Print to stderr: `nix develop --command zls` runs this hook too, and
+  # anything on stdout would corrupt the language server's protocol stream.
   shellHook = ''
-    echo "mini-fever dev shell: zig $(zig version), $(glslc --version | head -1)"
-    echo "  zig build run    build and play"
-    echo "  zig build test   run the tests"
+    {
+      echo "mini-fever dev shell: zig $(zig version), $(glslc --version | head -1)"
+      echo "  zig build run    build and play"
+      echo "  zig build test   run the tests"
+    } >&2
   '';
 }
