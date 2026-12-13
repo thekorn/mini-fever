@@ -12,6 +12,18 @@ pub const Light = struct {
         l.points += 4;
     }
 
+    pub fn turnAway(l: *Light) void {
+        l.points -|= 1;
+    }
+
+    /// Keep the opening delay and the old speed limit. Each level adds
+    /// a third of the opening rate, about six more riders per minute.
+    pub fn spawnDelay(l: Light, random: f32) f32 {
+        const steps: f32 = @floatFromInt(l.level() - 1);
+        const pace = @max(0.45, 3 / (3 + steps));
+        return (2 + random * 2.5) * pace;
+    }
+
     pub fn level(l: Light) u8 {
         return switch (l.points) {
             0...29 => 1,

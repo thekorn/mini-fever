@@ -36,3 +36,25 @@ test "total levels include dark towns and exclude both industries" {
     };
     try std.testing.expectEqual(9, light.totalLevels(&stops));
 }
+
+test "level demand rises by about six riders per minute up to the old limit" {
+    for ([_]u32{ 0, 30, 90, 200, 400 }, [_]f32{ 18.46, 24.62, 30.77, 36.92, 41.03 }) |points, rate| {
+        const town: Light = .{ .points = points };
+        const mean = (town.spawnDelay(0) + town.spawnDelay(1)) / 2;
+        try std.testing.expectApproxEqAbs(rate, 60 / mean, 0.01);
+    }
+    const dark: Light = .{};
+    try std.testing.expectEqual(2, dark.spawnDelay(0));
+    try std.testing.expectEqual(4.5, dark.spawnDelay(1));
+}
+
+test "turning a rider away can lower demand and extinguish the last point" {
+    var town: Light = .{ .points = 30 };
+    const delay = town.spawnDelay(0.5);
+    town.turnAway();
+    try std.testing.expectEqual(29, town.points);
+    try std.testing.expect(town.spawnDelay(0.5) > delay);
+    for (0..30) |_| town.turnAway();
+    try std.testing.expectEqual(0, town.points);
+    try std.testing.expect(town.glow() == null);
+}
