@@ -10,3 +10,4 @@ devenv.local.yaml
 # zig
 .zig-cache/
 zig-out/
+coverage.html

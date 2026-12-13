@@ -12,6 +12,7 @@ in
     test "$(zig version)" = "0.17.1"
     glslc --version
     pkg-config --exists vulkan glfw3
+    zig build test
     codebook-lsp lint --unique $(git ls-files --cached --others --exclude-standard)
   '';
 }

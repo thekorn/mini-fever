@@ -5,12 +5,29 @@
 let
   linux = pkgs.stdenv.hostPlatform.isLinux;
   darwin = pkgs.stdenv.hostPlatform.isDarwin;
+  # Last revision before zig-cov switched to Zig 0.18.
+  zcov = pkgs.stdenv.mkDerivation {
+    name = "zig-cov-0.1.0";
+    src = pkgs.fetchzip {
+      url = "https://codeload.github.com/ericsssan/zcov/tar.gz/d5b606ab43b31fbf4ba88b6484be95cb03747de2";
+      extension = "tar.gz";
+      hash = "sha256-1btQKPw+8kZmcQOsfYldKg1wbxS3XGaiq9Ie7YMfsk0=";
+    };
+    nativeBuildInputs = [ pkgs.zig_0_17 ];
+    installPhase = ''
+      export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+      mkdir -p $out/bin $out/lib
+      zig build-exe src/main.zig -lc -OReleaseSafe -femit-bin=$out/bin/zig-cov
+      zig build-obj src/runtime/sancov.zig -lc -OReleaseSafe -femit-bin=$out/lib/zig-cov-rt.o
+    '';
+  };
 in
 {
   packages =
     with pkgs;
     [
       zig_0_17
+      zcov
       zls_0_17 # Zig language server
       pkg-config # build.zig resolves vulkan and glfw3 through it
       shaderc # glslc compiles shaders/ to SPIR-V

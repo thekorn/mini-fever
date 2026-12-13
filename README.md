@@ -26,6 +26,17 @@ With [direnv](https://direnv.net), run `direnv allow` once and the shell loads w
 
 Without devenv, `nix develop` opens the same shell from `flake.nix`. Both build it from `nix/dev-env.nix`, so add tools and environment variables there.
 
+### Simulation tests and coverage
+
+`devenv test` runs `zig build test` as a separate check. Both use [Karl Seguin's runner](https://gist.github.com/karlseguin/c6bea5b35e4e8d26af6f81c22cb5d76b). To run one group, try `TEST_FILTER=boarding zig build test`.
+
+Both shells include [zcov](https://github.com/ericsssan/zcov). Coverage uses the built-in Zig runner for the same tests because it supplies the required fuzz callbacks. Use `--include=src/` to keep the Zig standard library and compiler runtime out of the totals.
+
+```sh
+zig-cov test --include=src/
+zig-cov test --include=src/ --format=html --output=coverage.html
+```
+
 ### Vulkan drivers
 
 On Linux the shell adds mesa's lavapipe software driver next to your system's GPU drivers, so Vulkan works even on machines without a GPU. On a headless box, run the game under a virtual display with `xvfb-run -a zig build run`. Run `vulkaninfo --summary` to see which devices the loader finds. On macOS the shell uses MoltenVK.

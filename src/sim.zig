@@ -358,3 +358,50 @@ test "a full station turns new passengers away" {
     try std.testing.expect(w.missed > 0);
     for (w.stations[0].waiting.slice()) |dest| try std.testing.expectEqual(Shape.square, dest);
 }
+
+test "station selection includes the radius but excludes points just outside" {
+    var w = quietWorld();
+    const p = w.stations[1].pos + Vec2{ -3, 4 };
+    try std.testing.expectEqual(@as(?usize, 1), w.stationAt(p, 5));
+    try std.testing.expectEqual(null, w.stationAt(p, 4.99));
+}
+
+test "line selection measures distance to the diagonal and stops at the endpoints" {
+    const r = Route.octilinear(.{ 0, 0 }, .{ 100, -40 });
+    // The perpendicular from (53, -17) meets the diagonal at (50, -20).
+    try std.testing.expectApproxEqAbs(3 * @sqrt(2.0), r.distanceTo(.{ 53, -17 }), 0.001);
+    try std.testing.expectEqual(5, r.distanceTo(.{ -4, 3 }));
+    try std.testing.expectEqual(5, r.distanceTo(.{ 103, -44 }));
+}
+
+test "boarding takes the oldest matching passenger and preserves the remaining queue" {
+    var w = quietWorld();
+    const queue = &w.stations[0].waiting;
+    for ([_]Shape{ .triangle, .square, .triangle, .square }) |dest| queue.push(dest);
+    try std.testing.expect(w.connect(0, 1));
+    w.update(board_interval / 2.0);
+    try std.testing.expectEqual(0, w.train.riders.len);
+    w.update(board_interval / 2.0);
+    try std.testing.expectEqualSlices(Shape, &.{.square}, w.train.riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle, .square }, queue.slice());
+}
+
+test "removing a reverse line counts only riders once and leaves the queue for the next train" {
+    var w = quietWorld();
+    w.stations[1].waiting.push(.circle);
+    w.stations[1].waiting.push(.circle);
+    try std.testing.expect(w.connect(1, 0));
+    try std.testing.expectEqual(w.stations[1].pos - Vec2{ platform_gap, 0 }, w.trainPose().?.pos);
+    w.update(board_interval);
+    w.disconnect();
+    w.disconnect();
+    try std.testing.expectEqual(null, w.trainPose());
+    try std.testing.expectEqual(1, w.missed);
+    try std.testing.expectEqual(1, w.stations[1].waiting.len);
+
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expectEqual(0, w.train.riders.len);
+    run(&w, 30);
+    try std.testing.expectEqual(1, w.delivered);
+    try std.testing.expectEqual(1, w.missed);
+}

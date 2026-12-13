@@ -38,10 +38,23 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Play mini-fever").dependOn(&run_cmd.step);
 
     // The simulation has no C dependencies, so its tests run without a GPU or display.
-    const sim_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("src/sim.zig"),
-        .target = target,
-        .optimize = optimize,
-    }) });
+    const coverage = b.option(bool, "coverage", "Instrument tests for zig-cov") orelse false;
+    const sim_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/sim.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        // The built-in runner supplies the fuzz callbacks required by zig-cov.
+        .test_runner = if (coverage) null else .{ .path = b.path("src/test_runner.zig"), .mode = .simple },
+    });
+    if (coverage) {
+        const runtime = b.option([]const u8, "coverage-rt", "Path to zig-cov-rt.o") orelse
+            @panic("Run zig-cov test to supply the coverage runtime");
+        sim_tests.use_llvm = true;
+        sim_tests.root_module.fuzz = true;
+        sim_tests.root_module.link_libc = true;
+        sim_tests.root_module.addObjectFile(.{ .cwd_relative = runtime });
+    }
     b.step("test", "Run simulation tests").dependOn(&b.addRunArtifact(sim_tests).step);
 }
