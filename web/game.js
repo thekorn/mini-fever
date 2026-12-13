@@ -55,6 +55,32 @@ function renderer(gl) {
     };
 }
 
+async function startMusic(game) {
+    if (!window.AudioContext) return;
+    const audio = new AudioContext();
+    try {
+        // Unlock during the Start Game gesture, before composing the score.
+        await audio.resume();
+        const frames = game.musicFrames();
+        const buffer = audio.createBuffer(2, frames, game.musicRate());
+        const samples = new Float32Array(game.memory.buffer, game.composeMusic(), frames * 2);
+        const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+        const gain = game.musicGain();
+        for (let i = 0; i < frames; i++) {
+            left[i] = samples[2 * i] * gain;
+            right[i] = samples[2 * i + 1] * gain;
+        }
+        const source = audio.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.connect(audio.destination);
+        source.start();
+    } catch (error) {
+        await audio.close();
+        throw error;
+    }
+}
+
 function showTitle(game, draw) {
     let sceneWidth, sceneHeight, animation, x = -1, y = -1;
     function resize() {
@@ -74,6 +100,7 @@ function showTitle(game, draw) {
         start.remove();
         canvas.classList.remove('title');
         canvas.removeAttribute('aria-hidden');
+        startMusic(game).catch(error => console.warn('Music unavailable:', error));
         play(game, draw);
     }
     function frame(now) {

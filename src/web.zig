@@ -11,6 +11,29 @@ const operating = @import("operating.zig");
 const title = @import("title.zig");
 const controls = @import("ui.zig");
 const FixedStep = @import("FixedStep.zig");
+const Music = @import("Music.zig");
+const Player = @import("Player.zig");
+
+var player: Player = .{};
+
+/// Web Audio loops the complete stereo score independently of the board's frame rate.
+export fn composeMusic() [*]const Player.Frame {
+    player.compose();
+    return &player.score;
+}
+
+export fn musicFrames() usize {
+    return player.score.len;
+}
+
+export fn musicRate() u32 {
+    return Player.rate;
+}
+
+export fn musicGain() f32 {
+    const music: Music = .{};
+    return @as(f32, @floatFromInt(music.gain())) / 100;
+}
 
 /// How long a rejected purchase stays on screen, unless the balance covers it sooner.
 const notice_duration_s = 3;

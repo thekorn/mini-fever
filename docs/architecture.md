@@ -48,7 +48,7 @@ The two hosts translate input separately. A new shortcut needs handling in both.
 
 ## Native services run alongside the game
 
-**Music has its own clock.** [audio.zig](../src/audio.zig) opens an SDL3 stream and asks [Player](../src/Player.zig) to compose the score. The main loop publishes the [volume or mute setting](../src/Music.zig) through an atomic target. Only the audio callback advances playback, so pausing trains leaves music running. If audio initialization fails, the game continues silently.
+**Music has its own clock.** Both hosts use [Player](../src/Player.zig) to compose the same stereo score. On desktop, [audio.zig](../src/audio.zig) opens an SDL3 stream. The main loop publishes the [volume or mute setting](../src/Music.zig) through an atomic target. Only the audio callback advances playback. In the browser, **Start Game** unlocks Web Audio and [game.js](../web/game.js) copies the score into one looping buffer at the default volume. Pausing or restarting the simulation leaves playback alone. If audio initialization fails, the game continues silently.
 
 **Debug controls use the running world.** The [Developer panel](../src/panel.zig) updates the balance and music settings directly. When ImGui captures the pointer, the native host ignores map presses and scrolling. The [debug client](../src/debug_client.zig) talks to a [local socket server](../src/debug_server.zig) that the host polls before processing input. It reads counts from the same world and can change state even while simulation time is paused. Set `MINI_FEVER_DEBUG=0` to disable the socket.
 
