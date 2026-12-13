@@ -63,6 +63,21 @@ On Linux the shell adds mesa's lavapipe software driver next to your system's GP
 
 Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so the loader can find them.
 
+## Playing in a browser (experimental)
+
+From the repository root in the development shell, build the static site and serve it with Python 3:
+
+```sh
+zig build web
+python3 -m http.server 8000 --bind 127.0.0.1 --directory zig-out/web
+```
+
+Open <http://127.0.0.1:8000/> and choose **Start Game**. Use HTTP because the page fetches `mini-fever.wasm`. You can also serve the contents of `zig-out/web` from any static web server. Rebuild and reload after changing the game or page.
+
+Drag from Pine End to Highmoor or Millbank to start carrying passengers. Drag from either end to extend the route. Drag empty land to pan, scroll over the map to zoom, and press **0** to see the whole region. **T** buys a train, **Space** pauses or resumes, **Backspace** or a right-click on the track removes the line, and **R** starts a fresh map.
+
+Use a desktop browser with WebAssembly, WebGL 2, a mouse and a keyboard. The Zig simulation and scene run locally in the tab. WebGL draws the same triangles as Vulkan. Reloading loses the game, and background tabs can slow or suspend play. Music, the developer panel and the debug socket are native only.
+
 ## Playing
 
 mini fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer. It is drawn like a signal board after dark: a navy landscape, a glowing route, and signage-style stations.
