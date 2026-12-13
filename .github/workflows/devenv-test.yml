@@ -17,3 +17,16 @@ jobs:
         run: nix profile add nixpkgs#devenv
       - name: Run devenv test
         run: devenv test
+
+  # thekorn-mini is the self-hosted Mac from thekorn/nix-config. Nix is
+  # installed there system-wide; devenv comes from the shared Nix store.
+  devenv-test-macos:
+    runs-on: [self-hosted, macOS, thekorn-mini]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put Nix on PATH
+        run: |
+          echo /run/current-system/sw/bin >> "$GITHUB_PATH"
+          echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+      - name: Run devenv test
+        run: nix run nixpkgs#devenv -- test

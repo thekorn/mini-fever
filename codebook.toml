@@ -40,6 +40,7 @@ words = [
   "spv",
   "stdenv",
   "swapchain",
+  "thekorn",
   "unorm",
   "vulkaninfo",
   "zon",
