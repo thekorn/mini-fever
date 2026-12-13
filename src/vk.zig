@@ -418,7 +418,8 @@ pub const Renderer = struct {
     /// pipelines only when it must. Colors are authored in sRGB and blended as-is, so a
     /// UNORM target shows them unchanged.
     fn chooseSurfaceFormat(r: *const Renderer) !c.VkSurfaceFormatKHR {
-        var formats: [32]c.VkSurfaceFormatKHR = undefined;
+        // MoltenVK lists every format in every color space, 60 on an M-series Mac.
+        var formats: [128]c.VkSurfaceFormatKHR = undefined;
         var count: u32 = formats.len;
         const result =
             c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &count, &formats);
