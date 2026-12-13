@@ -390,17 +390,29 @@ test "trains that start together spread out around the line" {
     try std.testing.expect(w.connect(1, 2));
     try std.testing.expect(w.addTrain());
     try std.testing.expect(w.addTrain());
-    w.services[0].trains[1] = w.services[0].trains[0];
-    w.services[0].trains[2] = w.services[0].trains[0];
-    run(&w, 300);
-    const line = &w.services[0].line.?;
-    const round_trip = 2 * line.route.totalLength();
-    // Evenly spaced trains are a third of a round trip apart; none may be close behind another.
-    for (w.trainSlice(), 0..) |*a, i| for (w.trainSlice(), 0..) |*b, j| {
-        if (i == j) continue;
-        const d = @abs(World.cyclePosition(line, a) - World.cyclePosition(line, b));
-        try std.testing.expect(@min(d, round_trip - d) > 0.15 * round_trip);
-    };
+    const s = &w.services[0];
+    s.trains[1] = s.trains[0];
+    s.trains[2] = s.trains[0];
+    // A train leaves an end only once the one ahead leads by its share of the round trip.
+    // Covering that takes this long even at the peak of the eased motion, 1.5 times the average.
+    const fair_lead = 2 * s.line.?.route.totalLength() * sim.headway_share / max_trains;
+    const shortest = fair_lead / (1.5 * sim.train_speed);
+    var leaving: [max_trains]bool = @splat(false);
+    var last: ?f32 = null;
+    var departures: usize = 0;
+    while (w.elapsed < 300) {
+        w.update(1.0 / 60.0);
+        for (s.trainSlice(), &leaving) |t, *was| {
+            const now = t.moving and t.dir > 0 and t.stop == 1;
+            defer was.* = now;
+            if (!now or was.*) continue;
+            if (last) |at| try std.testing.expect(w.elapsed - at > shortest);
+            last = w.elapsed;
+            departures += 1;
+        }
+    }
+    // Every train keeps making trips.
+    try std.testing.expect(departures > 3 * max_trains);
 }
 
 fn runUntil(w: *World, comptime done: fn (*const World) bool) !void {

@@ -460,24 +460,20 @@ pub const World = struct {
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
             if (!s.shape.city()) continue;
-            // A town sends riders only while a line serves it.
-            if (!w.served(i)) continue;
+            // A town sends riders only while a line serves it, and dims while none does.
+            const connected = w.served(i);
+            s.light.updateConnection(connected, dt);
+            if (!connected) continue;
             s.spawn_timer -= dt;
             if (s.spawn_timer <= 0) {
                 w.spawn(i);
-                s.spawn_timer += w.spawnDelay();
+                s.spawn_timer += s.light.spawnDelay(w.rng.random().float(f32));
             }
         }
         for (&w.services) |*service| {
             if (service.line == null) continue;
             for (0..service.train_count) |i| w.updateTrain(service, i, dt);
         }
-    }
-
-    /// Passengers arrive faster as the game goes on.
-    fn spawnDelay(w: *World) f32 {
-        const pace = @max(0.45, 1 - w.elapsed / 300);
-        return (2.0 + w.rng.random().float(f32) * 2.5) * pace;
     }
 
     /// Whether a line stops at `station`.
@@ -508,6 +504,7 @@ pub const World = struct {
         if (n == 0) return;
         if (s.waiting.full()) {
             w.missed += 1;
+            s.light.turnAway();
             // A rider whose town the line no longer reaches gives up their place first.
             if (s.waiting.takeAny(reachable.complement()) == null) return;
         }
