@@ -22,12 +22,15 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/web.zig"),
             .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
-            .optimize = .ReleaseSmall,
+            .optimize = .small,
         }),
     });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
-    web.dependOn(&b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+    const install_wasm = b.addInstallArtifact(wasm, .{
+        .dest_dir = .{ .override = .{ .custom = "web" } },
+    });
+    web.dependOn(&install_wasm.step);
     web.dependOn(&b.addInstallDirectory(.{
         .source_dir = b.path("web"),
         .install_dir = .prefix,
@@ -106,7 +109,10 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
         // The built-in runner supplies the fuzz callbacks required by zig-cov.
-        .test_runner = if (coverage) null else .{ .path = b.path("src/test_runner.zig"), .mode = .simple },
+        .test_runner = if (coverage) null else .{
+            .path = b.path("src/test_runner.zig"),
+            .mode = .simple,
+        },
     });
     if (coverage) {
         const runtime = b.option([]const u8, "coverage-rt", "Path to zig-cov-rt.o") orelse

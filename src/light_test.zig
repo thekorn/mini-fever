@@ -42,7 +42,9 @@ test "only lit towns count toward total levels" {
 }
 
 test "level demand rises by about six riders per minute up to the old limit" {
-    for ([_]u32{ 0, 30, 90, 200, 400 }, [_]f32{ 18.46, 24.62, 30.77, 36.92, 41.03 }) |points, rate| {
+    const town_points = [_]u32{ 0, 30, 90, 200, 400 };
+    const riders_per_minute = [_]f32{ 18.46, 24.62, 30.77, 36.92, 41.03 };
+    for (town_points, riders_per_minute) |points, rate| {
         const town: Light = .{ .points = points };
         const mean = (town.spawnDelay(0) + town.spawnDelay(1)) / 2;
         try std.testing.expectApproxEqAbs(rate, 60 / mean, 0.01);

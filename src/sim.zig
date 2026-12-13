@@ -8,6 +8,8 @@ const freight = @import("freight.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
 const transfers = @import("transfer.zig");
+const towns = @import("town.zig");
+const assert = std.debug.assert;
 
 pub const starting_budget = 2000;
 pub const track_rate = 1.0;
@@ -61,6 +63,33 @@ pub const max_trains = 3;
 pub const max_services = 2;
 /// Share of an even spacing a train waits for at the end of the line before leaving.
 pub const headway_share = 0.85;
+/// Regions `World.init` generates before it settles for the fallback map. Each region fits
+/// the stations about 38% of the time; across 40,000 seeds the worst needed 24 regions.
+pub const regions_max = 64;
+
+comptime {
+    // A new player can always open a line with its first train.
+    assert(train_price < starting_budget);
+    assert(max_trains >= 1);
+    assert(regions_max >= 1);
+}
+
+const station_shapes = [max_stations]Shape{
+    .circle, .square, .triangle, .mine,     .factory, .square,   .triangle,
+    .circle, .square, .circle,   .triangle, .square,  .triangle, .circle,
+};
+
+/// Stops for the fallback map, by station index. They meet every placement rule: the freight
+/// line 0, 3, 4, 1 has legs of at most 320 units, and outlying cities ring the district.
+const fallback_positions = [max_stations]Vec2{
+    .{ 200, 520 },   .{ 840, 230 },  .{ 640, 520 },   .{ 200, 230 },  .{ 520, 230 },
+    .{ -700, -300 }, .{ -700, 350 }, .{ -700, 1000 }, .{ 300, 1050 }, .{ 1100, 1050 },
+    .{ 2000, 1000 }, .{ 2000, 350 }, .{ 1500, -350 }, .{ 500, -350 },
+};
+
+fn finite(v: Vec2) bool {
+    return std.math.isFinite(v[0]) and std.math.isFinite(v[1]);
+}
 
 /// A fixed-capacity queue of passengers in arrival order.
 pub fn Passengers(comptime capacity: usize) type {
@@ -93,7 +122,8 @@ pub fn Passengers(comptime capacity: usize) type {
         pub fn takeAny(self: *Self, shapes: std.EnumSet(Shape)) ?Shape {
             for (self.slice(), 0..) |s, i| {
                 if (!shapes.contains(s)) continue;
-                std.mem.copyForwards(Shape, self.items[i .. self.len - 1], self.items[i + 1 .. self.len]);
+                const remaining = self.items[i + 1 .. self.len];
+                @memmove(self.items[i .. self.len - 1], remaining);
                 self.len -= 1;
                 return s;
             }
@@ -141,7 +171,9 @@ pub const Route = struct {
     }
 
     fn add(r: *Route, p: Vec2) void {
+        assert(finite(p));
         if (r.len > 0 and length(p - r.points[r.len - 1]) < 0.01) return;
+        assert(r.len < r.points.len);
         r.points[r.len] = p;
         r.len += 1;
     }
@@ -160,13 +192,17 @@ pub const Route = struct {
 
     /// Position and unit direction of travel at `dist` from the first point.
     pub fn sample(r: *const Route, dist: f32) Sample {
+        assert(r.len >= 1);
+        assert(std.math.isFinite(dist));
         var left = @max(dist, 0);
         var dir: Vec2 = .{ 1, 0 };
         for (1..r.len) |i| {
             const segment = r.points[i] - r.points[i - 1];
             const segment_len = length(segment);
             dir = segment / splat(segment_len);
-            if (left <= segment_len) return .{ .pos = r.points[i - 1] + dir * splat(left), .dir = dir };
+            if (left <= segment_len) {
+                return .{ .pos = r.points[i - 1] + dir * splat(left), .dir = dir };
+            }
             left -= segment_len;
         }
         return .{ .pos = r.points[r.len - 1], .dir = dir };
@@ -207,22 +243,48 @@ pub const Line = struct {
     }
 
     pub fn rebuild(l: *Line, stations: []const Station) void {
+        assert(l.len >= 2);
+        assert(l.len <= max_stations);
+        for (l.stopSlice()) |station| assert(station < stations.len);
         l.route = .{};
         l.route.add(stations[l.stops[0]].pos);
         l.stop_dist[0] = 0;
         for (1..l.len) |i| {
+            assert(l.stops[i] != l.stops[i - 1]);
             const leg = Route.octilinear(stations[l.stops[i - 1]].pos, stations[l.stops[i]].pos);
             for (leg.slice()[1..]) |p| l.route.add(p);
             l.stop_dist[i] = l.route.totalLength();
         }
+        l.assertValid();
+    }
+
+    /// Stops are distinct, in order along a finite route that ends at the last stop.
+    fn assertValid(l: *const Line) void {
+        assert(l.len >= 2);
+        assert(l.len <= max_stations);
+        assert(l.route.len >= 2);
+        const total = l.route.totalLength();
+        assert(std.math.isFinite(total));
+        assert(l.stop_dist[0] == 0);
+        for (1..l.len) |i| assert(l.stop_dist[i] > l.stop_dist[i - 1]);
+        assert(l.stop_dist[l.len - 1] == total);
     }
 
     /// Where a train arriving at stop `i` while moving in `dir` halts: short of the station,
     /// but never more than halfway back along the leg it came on.
     pub fn platform(l: *const Line, i: usize, dir: i8) f32 {
+        assert(i < l.len);
+        assert(dir == 1 or dir == -1);
         const prev = @as(isize, @intCast(i)) - dir;
-        const leg = if (prev >= 0 and prev < l.len) @abs(l.stop_dist[i] - l.stop_dist[@intCast(prev)]) else 0;
-        return l.stop_dist[i] - @as(f32, @floatFromInt(dir)) * @min(platform_gap, leg / 2);
+        const leg = if (prev >= 0 and prev < l.len)
+            @abs(l.stop_dist[i] - l.stop_dist[@intCast(prev)])
+        else
+            0;
+        const dist = l.stop_dist[i] - @as(f32, @floatFromInt(dir)) * @min(platform_gap, leg / 2);
+        // Every platform lies on the route, so trains never leave it.
+        assert(dist >= 0);
+        assert(dist <= l.stop_dist[l.len - 1]);
+        return dist;
     }
 };
 
@@ -246,6 +308,45 @@ pub const Train = struct {
     holding_for: ?economy.Load = null,
     /// Its running cost, and whether it waits at an end for the balance to cover it.
     cost: operating.Cost = .{},
+
+    fn advance(train: *Train, line: *const Line) void {
+        assert(train.moving);
+        const target = line.platform(train.stop, train.dir);
+        const duration = @abs(target - train.from) / train_speed + ramp_time;
+        const progress = std.math.clamp(train.timer / duration, 0, 1);
+        const eased = progress * progress * (3 - 2 * progress);
+        train.dist = train.from + (target - train.from) * eased;
+        if (progress < 1) return;
+
+        train.moving = false;
+        train.timer = 0;
+        train.board_timer = 0;
+        if (train.stop == line.len - 1) train.dir = -1;
+        if (train.stop == 0) train.dir = 1;
+    }
+
+    /// The train stands at or heads for a stop of `line`, at a finite place on its route.
+    fn assertOn(t: *const Train, line: *const Line) void {
+        assert(t.stop < line.len);
+        assert(t.dir == 1 or t.dir == -1);
+        const total = line.stop_dist[line.len - 1];
+        assert(std.math.isFinite(t.dist));
+        assert(t.dist >= 0);
+        assert(t.dist <= total);
+        if (t.moving) {
+            // It left the stop behind it, which is on the line too.
+            const came = @as(isize, @intCast(t.stop)) - t.dir;
+            assert(came >= 0);
+            assert(came < line.len);
+            assert(std.math.isFinite(t.from));
+            assert(t.from >= 0);
+            assert(t.from <= total);
+        } else {
+            // A train stopped at an end leaves away from it.
+            if (t.stop == 0) assert(t.dir == 1);
+            if (t.stop == line.len - 1) assert(t.dir == -1);
+        }
+    }
 };
 
 /// One line and the trains that run on it.
@@ -259,6 +360,17 @@ pub const Service = struct {
     pub fn trainSlice(s: *const Service) []const Train {
         return s.trains[0..s.train_count];
     }
+
+    fn assertValid(s: *const Service) void {
+        assert(s.train_count <= max_trains);
+        if (s.line) |*line| {
+            line.assertValid();
+            for (s.trainSlice()) |*t| t.assertOn(line);
+        } else {
+            // Removing a line removes its trains.
+            assert(s.train_count == 0);
+        }
+    }
 };
 
 pub const World = struct {
@@ -266,6 +378,8 @@ pub const World = struct {
     terrain: geography.Terrain,
     stations: [max_stations]Station = undefined,
     station_count: usize = 0,
+    /// Stations never move after generation, so their surrounding blocks stay valid.
+    town: towns.Town = .{},
     services: [max_services]Service = @splat(.{}),
     /// The service the player's line and train controls act on.
     selected: usize = 0,
@@ -278,34 +392,79 @@ pub const World = struct {
     elapsed: f32 = 0,
 
     pub fn init(seed: u64) World {
+        return initBounded(seed, regions_max);
+    }
+
+    /// Like `init`, but uses the fallback map after `region_count_max` generated regions.
+    /// The same seed and bound always give the same world.
+    pub fn initBounded(seed: u64, region_count_max: u32) World {
+        assert(region_count_max <= regions_max);
+        var w = generateRegion(seed, region_count_max) orelse initFallback(seed);
+        assert(w.station_count == max_stations);
+        w.town.layout(seed, w.stationSlice());
+        return w;
+    }
+
+    fn generateRegion(seed: u64, region_count_max: u32) ?World {
         var generator = std.Random.DefaultPrng.init(seed);
         const random = generator.random();
-        while (true) {
+        for (0..region_count_max) |_| {
             var w: World = .{ .seed = seed, .terrain = .generate(random), .rng = .init(seed) };
             // Try different starting points before discarding a region with a tight shoreline.
-            for (0..6) |_| if (w.placeStations(random)) return w;
+            for (0..6) |_| {
+                if (w.placeStations(random)) return w;
+            }
         }
+        return null;
+    }
+
+    /// A dry region without rivers or hills and with fixed stops, so a seed whose regions
+    /// keep failing still starts a playable game. The seed still sets riders and scenery.
+    fn initFallback(seed: u64) World {
+        var w: World = .{
+            .seed = seed,
+            .terrain = .{ .water = @splat(false) },
+            .rng = .init(seed),
+        };
+        for (fallback_positions, station_shapes, 0..) |pos, shape, index| {
+            assert(finite(pos));
+            assert(w.terrain.onLand(pos, 90));
+            w.stations[index] = .{
+                .pos = pos,
+                .shape = shape,
+                .regional = index >= 5,
+                .spawn_timer = 0.8 + w.rng.random().float(f32) * 1.5,
+            };
+        }
+        w.station_count = max_stations;
+        return w;
     }
 
     fn placeStations(w: *World, random: std.Random) bool {
-        const shapes = [max_stations]Shape{ .circle, .square, .triangle, .mine, .factory, .square, .triangle, .circle, .square, .circle, .triangle, .square, .triangle, .circle };
+        const shapes = station_shapes;
         // Grow the suggested freight line first, keeping each of its three legs within 400 units.
         const order = [max_stations]usize{ 0, 3, 4, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
         for (order, 0..) |index, n| {
             const regional = n >= 5;
             const inset: f32 = if (shapes[index] == .factory) 190 else 125;
             const lo: Vec2 = if (regional) world_min + splat(200) else .{ inset, 185 };
-            const hi: Vec2 = if (regional) world_min + world_size - splat(200) else .{ 1280 - inset, 580 };
+            const hi: Vec2 = if (regional)
+                world_min + world_size - splat(200)
+            else
+                .{ 1280 - inset, 580 };
             var best: f32 = if (regional) 380 else 260;
             var chosen: ?Vec2 = null;
             candidate: for (0..100) |_| {
                 const p = geography.point(random, lo, hi);
-                if (regional and p[0] > -100 and p[0] < 1380 and p[1] > -50 and p[1] < 780) continue;
                 // Leave the upper right clear for the developer panel at both camera presets.
                 if (regional) {
+                    if (p[0] > -100 and p[0] < 1380 and p[1] > -50 and p[1] < 780) continue;
                     if (p[0] > 1780 and p[1] < -160) continue;
                 } else if (p[0] + inset > 1020 and p[1] < 315) continue;
-                if (n > 0 and n < 4 and Route.octilinear(w.stations[order[n - 1]].pos, p).totalLength() > 400) continue;
+                if (n > 0 and n < 4) {
+                    const previous = w.stations[order[n - 1]].pos;
+                    if (Route.octilinear(previous, p).totalLength() > 400) continue;
+                }
                 var nearest = std.math.inf(f32);
                 for (order[0..n]) |i| {
                     const gap = @abs(w.stations[i].pos - p);
@@ -381,6 +540,7 @@ pub const World = struct {
             // As if it had arrived from the far end and turned around.
             s.trains[0] = .{ .dist = line.platform(0, -1) };
             s.train_count = 1;
+            s.assertValid();
             return true;
         }
 
@@ -406,6 +566,7 @@ pub const World = struct {
                 t.from += shift;
             }
         }
+        s.assertValid();
         return true;
     }
 
@@ -416,6 +577,7 @@ pub const World = struct {
         for (s.trainSlice()) |t| w.missed += @intCast(t.riders.len);
         s.train_count = 0;
         s.line = null;
+        s.assertValid();
     }
 
     /// Adds a train to the selected line, up to `max_trains`. It waits at whichever platform,
@@ -444,9 +606,13 @@ pub const World = struct {
                 best_gap = gap;
             }
         };
+        // Every line has a platform to leave from, so some candidate won.
+        assert(best_gap >= 0);
+        assert(s.train_count < max_trains);
         w.spend(line.stops[best.stop], train_price);
         s.trains[s.train_count] = best;
         s.train_count += 1;
+        s.assertValid();
         return true;
     }
 
@@ -463,6 +629,11 @@ pub const World = struct {
     }
 
     pub fn update(w: *World, dt: f32) void {
+        assert(std.math.isFinite(dt));
+        assert(dt >= 0);
+        assert(w.selected < max_services);
+        // Pairs with the checks where lines and trains change, including outside this file.
+        for (&w.services) |*service| service.assertValid();
         w.elapsed += dt;
         w.industry.update(dt);
         for (0..w.station_count) |i| {
@@ -480,7 +651,9 @@ pub const World = struct {
         }
         for (&w.services, 0..) |*service, index| {
             if (service.line == null) continue;
-            for (0..service.train_count) |i| w.updateTrain(index, i, dt);
+            for (0..service.train_count) |i| {
+                w.updateTrain(.{ .service = index, .train = i }, dt);
+            }
         }
     }
 
@@ -548,16 +721,23 @@ pub const World = struct {
     fn shapesAhead(w: *const World, line: *const Line, i: usize, dir: i8) std.EnumSet(Shape) {
         var set: std.EnumSet(Shape) = .empty;
         var k = @as(isize, @intCast(i)) + dir;
-        while (k >= 0 and k < line.len) : (k += dir) set.insert(w.stations[line.stops[@intCast(k)]].shape);
+        while (k >= 0 and k < line.len) : (k += dir) {
+            set.insert(w.stations[line.stops[@intCast(k)]].shape);
+        }
         return set;
     }
 
+    /// Callers check the balance first, so spending never overdraws it.
     pub fn spend(w: *World, station: usize, cost: u64) void {
+        assert(station < w.station_count);
+        assert(cost > 0);
+        assert(cost <= w.balance);
         w.balance -= cost;
         w.record(&w.stations[station], -@as(i64, @intCast(cost)));
     }
 
     fn earn(w: *World, here: *Station, amount: u64) void {
+        assert(amount > 0);
         w.balance += amount;
         w.record(here, @intCast(amount));
     }
@@ -565,7 +745,8 @@ pub const World = struct {
     fn record(w: *const World, here: *Station, amount: i64) void {
         // Combine nearly simultaneous arrivals from different trains into one label.
         const recent = &here.transactions;
-        if (amount > 0 and recent[0].amount > 0 and w.elapsed - recent[0].time < board_interval * 0.75) {
+        const age = w.elapsed - recent[0].time;
+        if (amount > 0 and recent[0].amount > 0 and age < board_interval * 0.75) {
             recent[0].amount += amount;
         } else {
             std.mem.copyBackwards(Transaction, recent[1..], recent[0 .. recent.len - 1]);
@@ -573,8 +754,15 @@ pub const World = struct {
         }
     }
 
-    fn transfer(w: *World, t: *Train, here: *Station, ahead: std.EnumSet(Shape), policy: freight.Policy) bool {
-        const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or ahead.contains(.triangle);
+    fn transferFreight(
+        w: *World,
+        t: *Train,
+        here: *Station,
+        ahead: std.EnumSet(Shape),
+        policy: freight.Policy,
+    ) bool {
+        const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or
+            ahead.contains(.triangle);
         // Unload before loading so this train can take the output of its own delivery.
         for (std.enums.values(economy.Load)) |load| {
             const accepts = switch (load) {
@@ -604,7 +792,9 @@ pub const World = struct {
             if (!ships or t.wagon.contains(load)) continue;
             var incoming: usize = 0;
             for (&w.services) |*service| {
-                for (service.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
+                for (service.trainSlice()) |*other| {
+                    incoming += @intFromBool(other.wagon.contains(load));
+                }
             }
             // Hold for an active shift only if this train can take its output onward.
             if (policy.shouldWait(&w.industry, load, incoming)) {
@@ -618,66 +808,63 @@ pub const World = struct {
         return false;
     }
 
-    fn updateTrain(w: *World, index: usize, own: usize, dt: f32) void {
-        const s = &w.services[index];
-        const line = &s.line.?;
-        const t = &s.trains[own];
-        t.timer += dt;
-        t.cost.tick(dt, &w.balance);
-        if (t.moving) {
-            const target = line.platform(t.stop, t.dir);
-            const duration = @abs(target - t.from) / train_speed + ramp_time;
-            const f = std.math.clamp(t.timer / duration, 0, 1);
-            const eased = f * f * (3 - 2 * f);
-            t.dist = t.from + (target - t.from) * eased;
-            if (f >= 1) {
-                t.moving = false;
-                t.timer = 0;
-                t.board_timer = 0;
-                // At an end of the line the train turns around.
-                if (t.stop == line.len - 1) t.dir = -1;
-                if (t.stop == 0) t.dir = 1;
-            }
-            return;
-        }
+    fn updateTrain(w: *World, index: struct { service: usize, train: usize }, dt: f32) void {
+        const service = &w.services[index.service];
+        const line = &service.line.?;
+        const train = &service.trains[index.train];
+        defer train.assertOn(line);
+        train.timer += dt;
+        train.cost.tick(dt, &w.balance);
+        if (train.moving) return train.advance(line);
 
-        // Stopped at a station: one passenger gets off or on per board_interval. Only
-        // passengers bound for a stop further along this direction get on, or for a town
-        // on the other line when the shared station lies ahead.
-        const here = &w.stations[line.stops[t.stop]];
-        const ahead = w.shapesAhead(line, t.stop, t.dir);
-        const plan = transfers.Plan.init(w.stationSlice(), line, w.services[1 - index].line, t, ahead);
-        t.board_timer += dt;
-        var done = false;
-        while (!done and t.board_timer >= board_interval) {
-            t.board_timer -= board_interval;
-            t.holding_for = null;
-            if (t.riders.take(here.shape)) {
+        train.board_timer += dt;
+        if (!w.boardingDone(index.service, train)) return;
+        if (train.timer < min_dwell) return;
+        // Mark unpaid trains before checking headway so they don't hold up others.
+        if (!train.cost.canDepart(train.stop, line.len)) return;
+        if (holdsForHeadway(service, index.train)) return;
+        train.moving = true;
+        train.from = train.dist;
+        train.stop = @intCast(@as(isize, @intCast(train.stop)) + train.dir);
+        train.timer = 0;
+    }
+
+    /// Only an interval with no boarding, unloading or freight hold permits departure.
+    fn boardingDone(w: *World, service_index: usize, train: *Train) bool {
+        assert(!train.moving);
+        if (train.board_timer < board_interval) return false;
+        const service = &w.services[service_index];
+        const line = &service.line.?;
+        const station = line.stops[train.stop];
+        const here = &w.stations[station];
+        const ahead = w.shapesAhead(line, train.stop, train.dir);
+        const other = &w.services[1 - service_index];
+        const plan = transfers.Plan.init(w.stationSlice(), line, other.line, train, ahead);
+        var unreachable_shapes = w.reach(station).complement();
+        unreachable_shapes.remove(here.shape);
+        while (train.board_timer >= board_interval) {
+            train.board_timer -= board_interval;
+            train.holding_for = null;
+            if (train.riders.take(here.shape)) {
                 w.delivered += 1;
                 here.light.arrive();
                 w.earn(here, fare);
-            } else if (plan.change(t, here)) {
+            } else if (plan.change(train, here)) {
                 // Changing lines: the rider waits here for the other line's train.
                 continue;
-            } else if (t.riders.takeAny(w.reach(line.stops[t.stop]).complement().differenceWith(.initOne(here.shape))) != null) {
+            } else if (train.riders.takeAny(unreachable_shapes) != null) {
                 // Their town left the line while they rode, so they get off and give up.
                 w.missed += 1;
-            } else if (w.transfer(t, here, ahead, s.freight)) {
+            } else if (w.transferFreight(train, here, ahead, service.freight)) {
                 continue;
-            } else if (t.riders.full()) {
-                done = true;
+            } else if (train.riders.full()) {
+                return true;
             } else if (here.waiting.takeAny(plan.board)) |dest| {
-                t.riders.push(dest);
+                train.riders.push(dest);
             } else {
-                done = true;
+                return true;
             }
         }
-        // A train the balance cannot pay for stays at an end of the line until it can.
-        if (done and t.timer >= min_dwell and t.cost.canDepart(t.stop, line.len) and !holdsForHeadway(s, own)) {
-            t.moving = true;
-            t.from = t.dist;
-            t.stop = @intCast(@as(isize, @intCast(t.stop)) + t.dir);
-            t.timer = 0;
-        }
+        return false;
     }
 };

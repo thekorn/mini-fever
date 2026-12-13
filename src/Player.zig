@@ -27,7 +27,8 @@ pub fn compose(self: *Player) void {
     for (chords, melody, 0..) |chord, bells, bar| {
         const start = bar * 8 * beat;
         for (chord, pans, 0..) |key, pan, v| {
-            self.note(start + v * beat / 3, key, 12 * beat, if (v == 0) 0.12 else 0.065, pan, .strings);
+            const level: f32 = if (v == 0) 0.12 else 0.065;
+            self.note(start + v * beat / 3, key, 12 * beat, level, pan, .strings);
         }
         for (bells, offsets, 0..) |key, offset, n| {
             if (key == 0) continue;
@@ -39,7 +40,17 @@ pub fn compose(self: *Player) void {
     }
 }
 
-fn note(self: *Player, start: usize, key: u8, length: usize, level: f32, pan: f32, voice: enum { strings, bell }) void {
+const Voice = enum { strings, bell };
+
+fn note(
+    self: *Player,
+    start: usize,
+    key: u8,
+    length: usize,
+    level: f32,
+    pan: f32,
+    voice: Voice,
+) void {
     const pitch: f64 = @floatFromInt(key);
     const step = std.math.tau * 440 * @exp2((pitch - 69) / 12) / rate;
     for (0..length) |i| {

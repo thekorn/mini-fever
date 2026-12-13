@@ -35,7 +35,14 @@ pub const Ui = struct {
     hand: bool = false,
 
     /// Fit the design without cropping, extending the background into the margins.
-    pub fn begin(u: *Ui, s: *scene.Scene, window: Vec2, design: Vec2, pointer: Vec2, edge: Edge) Vec2 {
+    pub fn begin(
+        u: *Ui,
+        s: *scene.Scene,
+        window: Vec2,
+        design: Vec2,
+        pointer: Vec2,
+        edge: Edge,
+    ) Vec2 {
         const scale = splat(@reduce(.Min, window / design));
         const size = window / scale;
         s.camera.offset = .{ size[0] / 2, (size[1] - design[1]) / 2 };
@@ -62,7 +69,13 @@ pub const Ui = struct {
         s.roundRect(face, .{ 1, 0 }, half[0], half[1], 14, if (hot) b.hover else b.face);
         const width = font.measure(b.label, 0.7);
         const cap = @min(15, (b.area.size[0] - 84) * font.cap_height / width);
-        s.text(b.label, face[0] - 18, face[1] - cap / 2, .{ .size = cap, .color = b.ink, .bold = true, .tracking = 0.7, .@"align" = .center });
+        s.text(b.label, face[0] - 18, face[1] - cap / 2, .{
+            .size = cap,
+            .color = b.ink,
+            .bold = true,
+            .tracking = 0.7,
+            .@"align" = .center,
+        });
         const tip = face + Vec2{ half[0] - 27, 0 };
         s.polyline(&.{ tip - Vec2{ 22, 0 }, tip }, 3.5, b.ink);
         s.polyline(&.{ tip - Vec2{ 9, 9 }, tip, tip + Vec2{ -9, 9 } }, 3.5, b.ink);

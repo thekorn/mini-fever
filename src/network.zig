@@ -49,7 +49,12 @@ pub fn canStartAt(w: *const sim.World, from: usize) bool {
 
 /// Replacing stop `from` of `service` with `to` must preserve the number of stops it
 /// shares with the other line. Moving the interchange is allowed.
-pub fn keepsInterchange(w: *const sim.World, service: *const sim.Service, from: usize, to: usize) bool {
+pub fn keepsInterchange(
+    w: *const sim.World,
+    service: *const sim.Service,
+    from: usize,
+    to: usize,
+) bool {
     for (&w.services) |*other| {
         if (other == service) continue;
         const line = &(other.line orelse continue);
@@ -63,8 +68,9 @@ pub fn keepsInterchange(w: *const sim.World, service: *const sim.Service, from: 
 pub fn reach(w: *const sim.World, station: usize) std.EnumSet(sim.Shape) {
     if (!serves(w, 0, station) and !serves(w, 1, station)) return .empty;
     var shapes: std.EnumSet(sim.Shape) = .empty;
+    const stations = w.stations[0..w.station_count];
     for (&w.services) |*service| {
-        if (service.line) |*line| shapes.setUnion(transfer.cities(w.stations[0..w.station_count], line));
+        if (service.line) |*line| shapes.setUnion(transfer.cities(stations, line));
     }
     shapes.remove(w.stations[station].shape);
     return shapes;

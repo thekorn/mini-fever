@@ -82,7 +82,13 @@ test "the footer switches from a shortfall to an affordable opening at the exact
     const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
     defer std.testing.allocator.free(vertices);
     var scene: Scene = .{ .vertices = vertices };
-    const ui: Ui = .{ .cursor = world.stations[1].pos, .hover = 1, .drag_from = 0, .paused = false, .rejected_cost = null };
+    const ui: Ui = .{
+        .cursor = world.stations[1].pos,
+        .hover = 1,
+        .drag_from = 0,
+        .paused = false,
+        .rejected_cost = null,
+    };
     var camera: Camera = .{};
     camera.update(1, map_center, -20, .{ 0, 0 });
     for ([_]u64{ cost - 1, cost }, [_]Color{ amber, mint }) |balance, expected| {
@@ -92,7 +98,9 @@ test "the footer switches from a shortfall to an affordable opening at the exact
         for (scene.items()) |v| {
             // Look only at the status message, clear of the train slots and controls.
             if (v.pos[0] < 232 or v.pos[0] > 800 or v.pos[1] < board_size[1] - bottom_bar) continue;
-            if (!std.mem.eql(f32, &v.color, &amber) and !std.mem.eql(f32, &v.color, &mint)) continue;
+            const is_amber = std.mem.eql(f32, &v.color, &amber);
+            const is_mint = std.mem.eql(f32, &v.color, &mint);
+            if (!is_amber and !is_mint) continue;
             try std.testing.expectEqual(expected, v.color);
             found = true;
         }
@@ -115,7 +123,13 @@ test "a busy freight line fits the frame and draws later layers in front" {
     var input = drawing.Frame{
         .world = &world,
         .camera = .{},
-        .ui = .{ .cursor = map_center, .hover = null, .drag_from = null, .paused = true, .rejected_cost = null },
+        .ui = .{
+            .cursor = map_center,
+            .hover = null,
+            .drag_from = null,
+            .paused = true,
+            .rejected_cost = null,
+        },
         .vertices = vertices,
     };
     const frame = vertices[0..drawing.draw(&input)];

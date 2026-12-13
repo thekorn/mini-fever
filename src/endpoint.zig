@@ -54,5 +54,7 @@ fn relocate(t: *sim.Train, old: *const sim.Line, line: *const sim.Line, end: usi
     t.from = if (leaving == end) line.platform(end, -t.dir) else t.from + shift;
     const after = line.platform(t.stop, t.dir) - t.from;
     t.dist = t.from + progress * after;
-    t.timer *= (@abs(after) / sim.train_speed + sim.ramp_time) / (@abs(before) / sim.train_speed + sim.ramp_time);
+    const trip_time_before = @abs(before) / sim.train_speed + sim.ramp_time;
+    const trip_time_after = @abs(after) / sim.train_speed + sim.ramp_time;
+    t.timer *= trip_time_after / trip_time_before;
 }

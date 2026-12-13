@@ -32,7 +32,8 @@ pub const Cost = struct {
 pub fn retire(w: *sim.World, s: *sim.Service, index: usize) bool {
     if (index >= s.train_count) return false;
     w.missed += @intCast(s.trains[index].riders.len);
-    std.mem.copyForwards(sim.Train, s.trains[index .. s.train_count - 1], s.trains[index + 1 .. s.train_count]);
+    const trains = s.trains[0..s.train_count];
+    std.mem.copyForwards(sim.Train, trains[index .. trains.len - 1], trains[index + 1 ..]);
     s.train_count -= 1;
     return true;
 }

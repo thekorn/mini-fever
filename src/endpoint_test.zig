@@ -5,6 +5,10 @@ const network = @import("network.zig");
 const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 
+fn equalShapes(expected: []const sim.Shape, actual: []const sim.Shape) !void {
+    try std.testing.expectEqualSlices(sim.Shape, expected, actual);
+}
+
 fn setup() sim.World {
     var w = sim.World.init(1);
     for (w.stationSlice()) |*s| s.spawn_timer = std.math.inf(f32);
@@ -73,9 +77,9 @@ test "a stopped train moves platforms without touching queues, riders or cargo" 
     try expect(endpoint.move(&w, s, 0, 5));
     try equal(0, w.missed);
     try equal(0, w.delivered);
-    try std.testing.expectEqualSlices(sim.Shape, &.{.square}, w.stations[0].waiting.slice());
-    try std.testing.expectEqualSlices(sim.Shape, &.{ .circle, .triangle }, w.stations[1].waiting.slice());
-    try std.testing.expectEqualSlices(sim.Shape, &.{ .square, .circle, .triangle }, t.riders.slice());
+    try equalShapes(&.{.square}, w.stations[0].waiting.slice());
+    try equalShapes(&.{ .circle, .triangle }, w.stations[1].waiting.slice());
+    try equalShapes(&.{ .square, .circle, .triangle }, t.riders.slice());
     try expect(t.wagon.contains(.goods));
     try equal(sim.Vec2{ 404, 652 }, w.trainPose(0).?.pos);
 }

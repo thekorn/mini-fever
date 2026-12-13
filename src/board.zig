@@ -15,7 +15,9 @@ pub const map_center = Vec2{ 0, top_bar } + map_size * splat(0.5);
 pub const fit_zoom = @reduce(.Min, map_size / sim.world_size);
 
 pub fn overMap(p: Vec2) bool {
-    return p[0] >= 0 and p[0] < board_size[0] and p[1] >= top_bar and p[1] < board_size[1] - bottom_bar;
+    const inside_x = p[0] >= 0 and p[0] < board_size[0];
+    const inside_y = p[1] >= top_bar and p[1] < board_size[1] - bottom_bar;
+    return inside_x and inside_y;
 }
 
 pub const Camera = struct {
@@ -46,7 +48,8 @@ pub const Camera = struct {
             cam.offset = cam.anchor - focus * splat(cam.zoom);
         }
         // Center each axis once the entire region fits between the bars.
-        const centered = map_center - (sim.world_min + sim.world_size * splat(0.5)) * splat(cam.zoom);
+        const world_center = sim.world_min + sim.world_size * splat(0.5);
+        const centered = map_center - world_center * splat(cam.zoom);
         const travel = @max(splat(0), sim.world_size * splat(cam.zoom) - map_size) * splat(0.5);
         cam.offset = @max(centered - travel, @min(centered + travel, cam.offset));
     }

@@ -28,7 +28,13 @@ test "production waits for both inputs and resumes when a crate ships" {
     e.receive(.maker);
     e.receive(.ore);
     e.update(30);
-    try std.testing.expectEqual(Economy{ .mined = 1, .made = capacity, .goods = capacity, .workers = 1, .factory_ore = 1 }, e);
+    try std.testing.expectEqual(Economy{
+        .mined = 1,
+        .made = capacity,
+        .goods = capacity,
+        .workers = 1,
+        .factory_ore = 1,
+    }, e);
     try std.testing.expect(e.dispatch(.goods, 0));
     e.update(4);
     try std.testing.expectEqual(capacity - 1, e.goods);
@@ -52,7 +58,12 @@ test "queued miners inherit spare time, an idle mine starts its next shift fresh
     var e: Economy = .{};
     for (0..3) |_| e.receive(.miner);
     e.update(7.5);
-    try std.testing.expectEqual(Economy{ .miners = 1, .mining_time = 1.5, .ore = 2, .mined = 2 }, e);
+    try std.testing.expectEqual(Economy{
+        .miners = 1,
+        .mining_time = 1.5,
+        .ore = 2,
+        .mined = 2,
+    }, e);
     e.update(1.5);
     try std.testing.expectEqual(Economy{ .ore = 3, .mined = 3 }, e);
     e.update(2);

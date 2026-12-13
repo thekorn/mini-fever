@@ -20,7 +20,12 @@ pub const Policy = enum {
 
     /// Called only for loads this train can take onward. Reserve factory space
     /// for ore already on the way before waiting for another miner to finish.
-    pub fn shouldWait(policy: Policy, e: *const economy.Economy, load: economy.Load, incoming: usize) bool {
+    pub fn shouldWait(
+        policy: Policy,
+        e: *const economy.Economy,
+        load: economy.Load,
+        incoming: usize,
+    ) bool {
         if (policy == .ready_only) return false;
         return switch (load) {
             .miner, .maker => false,

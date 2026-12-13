@@ -66,7 +66,12 @@ const Poster = struct {
             p.cv.disc(.{ post, 457 }, 18, fade(mint, 0.11));
             p.cv.disc(.{ post, 457 }, 6, mint);
             const bank = side * p.edge;
-            p.cv.polygon(&.{ .{ bank, 510 }, .{ bank - side * 96, 580 }, .{ bank - side * 290, bottom }, .{ bank, bottom } }, ink);
+            p.cv.polygon(&.{
+                .{ bank, 510 },
+                .{ bank - side * 96, 580 },
+                .{ bank - side * 290, bottom },
+                .{ bank, bottom },
+            }, ink);
             pine(p.cv, bank - side * 24, 363 + 20 * side, 214);
             pine(p.cv, bank - side * 72, 468 - 16 * side, 148);
             pine(p.cv, bank - side * 132, 543, 106);
@@ -86,7 +91,10 @@ const Poster = struct {
             p.rounded(x, 502, 115, 32, 6, if (i == 0) coral else white);
             if (i == 0) rect(p.cv, cab - 6, 502, 6, 32, coral);
             rect(p.cv, x, 509, 115, 15, ink);
-            for (0..8) |j| p.rounded(x + 5 + @as(f32, @floatFromInt(j)) * 13.5, 512, 10, 9, 2, light);
+            for (0..8) |j| {
+                const window_x = x + 5 + @as(f32, @floatFromInt(j)) * 13.5;
+                p.rounded(window_x, 512, 10, 9, 2, light);
+            }
             rect(p.cv, x, 527, 115, 5, coral);
             rect(p.cv, x - 5, 533, 120, 4, ink);
             for ([_]f32{ 11, 23, 91, 103 }) |wheel| p.cv.disc(.{ x + wheel, 536 }, 4, ink);
@@ -99,8 +107,14 @@ const Poster = struct {
         curve(body[10], .{ nose + 7, 534 }, .{ nose - 2, 534 }, body[11..19]);
         body[19] = .{ cab, 534 };
         p.cv.polygon(&body, coral);
-        p.cv.polygon(&.{ .{ cab, 509 }, .{ cab + 24, 509 }, .{ cab + 39, 524 }, .{ cab, 524 } }, ink);
-        p.cv.polygon(&.{ .{ cab + 6, 512 }, .{ cab + 22, 512 }, .{ cab + 31, 521 }, .{ cab + 6, 521 } }, light);
+        p.cv.polygon(&.{
+            .{ cab, 509 },      .{ cab + 24, 509 },
+            .{ cab + 39, 524 }, .{ cab, 524 },
+        }, ink);
+        p.cv.polygon(&.{
+            .{ cab + 6, 512 },  .{ cab + 22, 512 },
+            .{ cab + 31, 521 }, .{ cab + 6, 521 },
+        }, light);
         rect(p.cv, cab, 524, cab_width, 3, white);
         const beam = fade(rgb(0xFFD17E), 0.43);
         const clear = fade(beam, 0);
@@ -120,7 +134,10 @@ const Poster = struct {
                 return .{ -359 + x * ratio, 149 + y * ratio + d };
             }
         }.f;
-        p.cv.concave(&.{ at(24, 74, drop), at(76, 74, drop), at(91, 94, drop), at(77, 94, drop), at(73, 88, drop), at(27, 88, drop), at(23, 94, drop), at(9, 94, drop) }, if (shadow) ink else white);
+        p.cv.concave(&.{
+            at(24, 74, drop), at(76, 74, drop), at(91, 94, drop), at(77, 94, drop),
+            at(73, 88, drop), at(27, 88, drop), at(23, 94, drop), at(9, 94, drop),
+        }, if (shadow) ink else white);
         const roof = if (shadow) ink else white;
         const base = if (shadow) ink else coral;
         p.cv.box(at(50, 10, drop), .{ 1, 0 }, 11 * ratio, 7 * ratio, if (shadow) ink else amber);
@@ -154,14 +171,36 @@ const Poster = struct {
             for ("MINI FEVER") |letter| {
                 const color = if (shadow != 0) ink else if (x < -60) white else coral;
                 const outlines: []const []const [2]f32 = switch (letter) {
-                    'M' => &.{&.{ .{ 0, 0 }, .{ 2.7, 0 }, .{ 4.5, 4 }, .{ 6.3, 0 }, .{ 9, 0 }, .{ 9, 10 }, .{ 6.4, 10 }, .{ 6.4, 4.7 }, .{ 4.5, 8.5 }, .{ 2.6, 4.7 }, .{ 2.6, 10 }, .{ 0, 10 } }},
+                    'M' => &.{&.{
+                        .{ 0, 0 },     .{ 2.7, 0 },   .{ 4.5, 4 },  .{ 6.3, 0 },
+                        .{ 9, 0 },     .{ 9, 10 },    .{ 6.4, 10 }, .{ 6.4, 4.7 },
+                        .{ 4.5, 8.5 }, .{ 2.6, 4.7 }, .{ 2.6, 10 }, .{ 0, 10 },
+                    }},
                     'I' => &.{&.{ .{ 0, 0 }, .{ 2.8, 0 }, .{ 2.8, 10 }, .{ 0, 10 } }},
-                    'N' => &.{&.{ .{ 0, 0 }, .{ 2.6, 0 }, .{ 5.4, 5 }, .{ 5.4, 0 }, .{ 8, 0 }, .{ 8, 10 }, .{ 5.4, 10 }, .{ 2.6, 5 }, .{ 2.6, 10 }, .{ 0, 10 } }},
-                    'F' => &.{&.{ .{ 0, 0 }, .{ 7, 0 }, .{ 7, 2.3 }, .{ 2.8, 2.3 }, .{ 2.8, 4 }, .{ 6, 4 }, .{ 6, 6.3 }, .{ 2.8, 6.3 }, .{ 2.8, 10 }, .{ 0, 10 } }},
-                    'E' => &.{&.{ .{ 0, 0 }, .{ 7, 0 }, .{ 7, 2.3 }, .{ 2.8, 2.3 }, .{ 2.8, 3.9 }, .{ 6.2, 3.9 }, .{ 6.2, 6.1 }, .{ 2.8, 6.1 }, .{ 2.8, 7.7 }, .{ 7, 7.7 }, .{ 7, 10 }, .{ 0, 10 } }},
-                    'V' => &.{&.{ .{ 0, 0 }, .{ 3, 0 }, .{ 4.3, 6.7 }, .{ 5.6, 0 }, .{ 8.6, 0 }, .{ 6, 10 }, .{ 2.6, 10 } }},
+                    'N' => &.{&.{
+                        .{ 0, 0 },  .{ 2.6, 0 },  .{ 5.4, 5 }, .{ 5.4, 0 },  .{ 8, 0 },
+                        .{ 8, 10 }, .{ 5.4, 10 }, .{ 2.6, 5 }, .{ 2.6, 10 }, .{ 0, 10 },
+                    }},
+                    'F' => &.{&.{
+                        .{ 0, 0 }, .{ 7, 0 },   .{ 7, 2.3 },   .{ 2.8, 2.3 }, .{ 2.8, 4 },
+                        .{ 6, 4 }, .{ 6, 6.3 }, .{ 2.8, 6.3 }, .{ 2.8, 10 },  .{ 0, 10 },
+                    }},
+                    'E' => &.{&.{
+                        .{ 0, 0 },     .{ 7, 0 },     .{ 7, 2.3 },   .{ 2.8, 2.3 },
+                        .{ 2.8, 3.9 }, .{ 6.2, 3.9 }, .{ 6.2, 6.1 }, .{ 2.8, 6.1 },
+                        .{ 2.8, 7.7 }, .{ 7, 7.7 },   .{ 7, 10 },    .{ 0, 10 },
+                    }},
+                    'V' => &.{&.{
+                        .{ 0, 0 },   .{ 3, 0 },  .{ 4.3, 6.7 }, .{ 5.6, 0 },
+                        .{ 8.6, 0 }, .{ 6, 10 }, .{ 2.6, 10 },
+                    }},
                     'R' => &.{
-                        &.{ .{ 0, 0 }, .{ 6.6, 0 }, .{ 8, 1.4 }, .{ 8, 5 }, .{ 6.4, 6.4 }, .{ 8.4, 10 }, .{ 5.2, 10 }, .{ 3.5, 6.5 }, .{ 2.8, 6.5 }, .{ 2.8, 10 }, .{ 0, 10 }, .{ 0, 4.3 }, .{ 5.2, 4.3 }, .{ 5.2, 2.2 }, .{ 0, 2.2 } },
+                        &.{
+                            .{ 0, 0 },     .{ 6.6, 0 },   .{ 8, 1.4 },  .{ 8, 5 },
+                            .{ 6.4, 6.4 }, .{ 8.4, 10 },  .{ 5.2, 10 }, .{ 3.5, 6.5 },
+                            .{ 2.8, 6.5 }, .{ 2.8, 10 },  .{ 0, 10 },   .{ 0, 4.3 },
+                            .{ 5.2, 4.3 }, .{ 5.2, 2.2 }, .{ 0, 2.2 },
+                        },
                         &.{ .{ 0, 2 }, .{ 2.8, 2 }, .{ 2.8, 5 }, .{ 0, 5 } },
                     },
                     else => &.{},
@@ -220,9 +259,20 @@ fn bay(s: *Scene, edge: f32, bottom: f32, time: f32) void {
     s.disc(.{ 414, 144 }, 33, moon);
 
     // The peaks frame a low pass at the last light of sunset.
-    ridge(s, edge, rgb(0x405F82), &.{ .{ -640, 270 }, .{ -510, 354 }, .{ -410, 321 }, .{ -235, 424 }, .{ -178, 409 }, .{ -15, 465 }, .{ 162, 414 }, .{ 205, 424 }, .{ 384, 316 }, .{ 457, 350 }, .{ 640, 228 } });
-    ridge(s, edge, rgb(0x234566), &.{ .{ -640, 305 }, .{ -470, 362 }, .{ -370, 433 }, .{ -302, 416 }, .{ -101, 492 }, .{ 125, 492 }, .{ 259, 435 }, .{ 314, 431 }, .{ 478, 352 }, .{ 538, 358 }, .{ 640, 300 } });
-    ridge(s, edge, rgb(0x163451), &.{ .{ -640, 341 }, .{ -423, 458 }, .{ -234, 499 }, .{ 230, 496 }, .{ 473, 418 }, .{ 640, 358 } });
+    ridge(s, edge, rgb(0x405F82), &.{
+        .{ -640, 270 }, .{ -510, 354 }, .{ -410, 321 }, .{ -235, 424 }, .{ -178, 409 },
+        .{ -15, 465 },  .{ 162, 414 },  .{ 205, 424 },  .{ 384, 316 },  .{ 457, 350 },
+        .{ 640, 228 },
+    });
+    ridge(s, edge, rgb(0x234566), &.{
+        .{ -640, 305 }, .{ -470, 362 }, .{ -370, 433 }, .{ -302, 416 }, .{ -101, 492 },
+        .{ 125, 492 },  .{ 259, 435 },  .{ 314, 431 },  .{ 478, 352 },  .{ 538, 358 },
+        .{ 640, 300 },
+    });
+    ridge(s, edge, rgb(0x163451), &.{
+        .{ -640, 341 }, .{ -423, 458 }, .{ -234, 499 },
+        .{ 230, 496 },  .{ 473, 418 },  .{ 640, 358 },
+    });
     gradient(s, edge, 500, bottom, rgb(0x326584), ink);
     var x = -edge;
     const spacing = @max(19, edge / 128);
@@ -233,12 +283,16 @@ fn bay(s: *Scene, edge: f32, bottom: f32, time: f32) void {
         var row: f32 = 7;
         while (row < h - 2) : (row += 7) {
             for ([_]f32{ 3, 8, 13 }) |dx| {
-                if (random.float(f32) < 0.35) rect(s, x + dx, 500 - row, 2.5, 3, if (dx == 8) white else light);
+                if (random.float(f32) < 0.35) {
+                    const window_color = if (dx == 8) white else light;
+                    rect(s, x + dx, 500 - row, 2.5, 3, window_color);
+                }
             }
         }
         for (0..8) |_| {
             const y = 502 + random.float(f32) * (bottom - 502);
-            rect(s, x + 6 * @sin(time + y), y, 4 + random.float(f32) * 18, 1.6, fade(rgb(0x9CC4D6), 0.26));
+            const reflection = fade(rgb(0x9CC4D6), 0.26);
+            rect(s, x + 6 * @sin(time + y), y, 4 + random.float(f32) * 18, 1.6, reflection);
         }
     }
 }
@@ -255,8 +309,9 @@ fn ridge(s: *Scene, edge: f32, color: Color, peaks: []const Vec2) void {
 
 fn pine(s: *Scene, x: f32, y: f32, h: f32) void {
     for ([_]f32{ 0, 0.24, 0.51 }, [_]f32{ 0.15, 0.22, 0.29 }) |top, width| {
+        const peak = y + h * top;
         const base = y + h * (top + 0.49);
-        s.polygon(&.{ .{ x, y + h * top }, .{ x - width * h, base }, .{ x + width * h, base } }, ink);
+        s.polygon(&.{ .{ x, peak }, .{ x - width * h, base }, .{ x + width * h, base } }, ink);
     }
 }
 

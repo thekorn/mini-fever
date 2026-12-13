@@ -18,7 +18,12 @@ pub fn poll(self: *Live) void {
     var path_buf: [1024]u8 = undefined;
     const ready = std.mem.printSentinel(&ready_buf, "{s}/ready", .{self.dir}, 0) catch return;
     // A fresh filename prevents the dynamic loader from reusing the active image.
-    const path = std.mem.printSentinel(&path_buf, "{s}/scene-{d}", .{ self.dir, self.generation }, 0) catch return;
+    const path = std.mem.printSentinel(
+        &path_buf,
+        "{s}/scene-{d}",
+        .{ self.dir, self.generation },
+        0,
+    ) catch return;
     if (c.rename(ready, path) != 0) return;
     self.generation += 1;
     defer _ = c.unlink(path);

@@ -41,6 +41,82 @@ fn run(w: *World, seconds: f32) void {
     while (t < seconds) : (t += dt) w.update(dt);
 }
 
+// Stops are dry, distinct and inside their areas, and both openings fit the starting budget.
+fn expectPlayable(generated: World) !void {
+    var w = generated;
+    var counts = std.EnumArray(Shape, usize).initFill(0);
+    for (w.stationSlice(), 0..) |st, i| {
+        counts.getPtr(st.shape).* += 1;
+        try std.testing.expect(@reduce(.And, st.pos >= world_min));
+        try std.testing.expect(@reduce(.And, st.pos <= world_min + world_size));
+        try std.testing.expect(w.terrain.onLand(st.pos, 60));
+        for (w.stations[0..i]) |other| try std.testing.expect(length(st.pos - other.pos) >= 260);
+        try std.testing.expectEqual(i >= 5, st.regional);
+        if (!st.regional) {
+            try std.testing.expect(@reduce(.And, st.pos >= Vec2{ 90, 150 }));
+            try std.testing.expect(@reduce(.And, st.pos <= Vec2{ 1190, 600 }));
+        }
+    }
+    for ([_]Shape{ .circle, .square, .triangle }) |shape| {
+        try std.testing.expectEqual(4, counts.get(shape));
+    }
+    try std.testing.expectEqual(1, counts.get(.mine));
+    try std.testing.expectEqual(1, counts.get(.factory));
+    var passenger = w;
+    try std.testing.expect(passenger.connect(0, 1));
+    try std.testing.expectEqual(1, passenger.services[0].train_count);
+    try std.testing.expect(w.connect(0, 3));
+    try std.testing.expect(w.connect(3, 4));
+    try std.testing.expect(w.connect(4, 1));
+    try std.testing.expectEqual(1, w.services[0].train_count);
+    try std.testing.expect(w.balance >= 300);
+}
+
+fn expectSameStops(a: *const World, b: *const World) !void {
+    for (a.stations, b.stations) |first, second| {
+        try std.testing.expectEqual(first.pos, second.pos);
+        try std.testing.expectEqual(first.shape, second.shape);
+        try std.testing.expectEqual(first.spawn_timer, second.spawn_timer);
+    }
+}
+
+// Seed 9744 needs 24 regions before its stations fit, the most among the first 20,000 seeds.
+// One region fewer must give the fallback map, and it must play like a generated one.
+test "a seed whose regions keep failing falls back to a fixed playable map" {
+    const seed = 9744;
+    const ordinary = World.init(seed);
+    try std.testing.expect(ordinary.terrain.river_count + ordinary.terrain.hill_count > 0);
+    const exact = World.initBounded(seed, 24);
+    try std.testing.expectEqualSlices(bool, &ordinary.terrain.water, &exact.terrain.water);
+    try expectSameStops(&ordinary, &exact);
+
+    const fallback = World.initBounded(seed, 23);
+    const replay = World.initBounded(seed, 23);
+    try std.testing.expectEqual(seed, fallback.seed);
+    try expectSameStops(&fallback, &replay);
+    try std.testing.expect(length(fallback.stations[0].pos - ordinary.stations[0].pos) > 0);
+    // The layout is fixed and dry, while the seed still varies when riders appear.
+    const other = World.initBounded(seed + 1, 0);
+    for (fallback.stations, other.stations) |first, second| {
+        try std.testing.expectEqual(first.pos, second.pos);
+    }
+    try std.testing.expect(fallback.stations[0].spawn_timer != other.stations[0].spawn_timer);
+    try std.testing.expectEqual(0, std.mem.countScalar(bool, &fallback.terrain.water, true));
+    try std.testing.expectEqual(0, fallback.terrain.river_count);
+    try std.testing.expectEqual(fallback.station_count, fallback.town.station_count);
+    try expectPlayable(fallback);
+
+    // Freight runs on the fallback map: the mine ships ore and the factory makes goods.
+    var w = fallback;
+    try std.testing.expect(w.connect(0, 3));
+    try std.testing.expect(w.connect(3, 4));
+    try std.testing.expect(w.connect(4, 1));
+    run(&w, 240);
+    try std.testing.expect(w.industry.mined > 0);
+    try std.testing.expect(w.industry.made > 0);
+    try std.testing.expect(w.delivered > 0);
+}
+
 test "a seed reproduces the region and changing it moves the district and outlying stops" {
     const a = World.init(42);
     const replay = World.init(a.seed);
@@ -60,9 +136,32 @@ test "a seed reproduces the region and changing it moves the district and outlyi
     }
 }
 
+// The town is laid out once, so it must come from the stations the world finally kept, not from
+// a placement attempt that failed. Every block has to clear the corridors between those stations.
+test "town blocks keep clear of every corridor between the placed stations" {
+    for (0..20) |seed| {
+        const w = World.init(seed);
+        const stations = w.stations[0..w.station_count];
+        try std.testing.expectEqual(w.station_count, w.town.station_count);
+        var blocks: usize = 0;
+        for (0..w.station_count) |i| {
+            for (w.town.stationBlocks(i)) |block| {
+                for (stations, 0..) |a, k| for (stations[k + 1 ..]) |b| {
+                    const corridor = Route.octilinear(a.pos, b.pos);
+                    try std.testing.expect(corridor.distanceTo(block.pos) >= 24);
+                };
+                blocks += 1;
+            }
+        }
+        // An empty town would pass the corridor check, so require a real one.
+        try std.testing.expect(blocks > 50);
+    }
+}
+
 test "generated regions keep dry distinct stops and affordable passenger and freight openings" {
     try std.testing.expectEqual(Vec2{ 3840, 2160 }, world_size);
-    try std.testing.expectEqual(world_min + world_size, geography.position(geography.cols * geography.rows - 1));
+    const last = geography.position(geography.cols * geography.rows - 1);
+    try std.testing.expectEqual(world_min + world_size, last);
     var inland_lakes: usize = 0;
     var between_coasts: usize = 0;
     var no_rivers: usize = 0;
@@ -79,34 +178,13 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
         }
         const north = std.mem.countScalar(bool, water[0..geography.cols], true);
         const south = std.mem.countScalar(bool, water[water.len - geography.cols ..], true);
-        if (west + east + north + south == 0 and std.mem.countScalar(bool, water, true) > 20) inland_lakes += 1;
+        if (west + east + north + south == 0) {
+            if (std.mem.countScalar(bool, water, true) > 20) inland_lakes += 1;
+        }
         if (west > 8 and east > 8 and north < 10 and south < 10) between_coasts += 1;
         if (w.terrain.river_count == 0) no_rivers += 1;
         if (w.terrain.river_count >= 5) many_rivers += 1;
-        var counts = std.EnumArray(Shape, usize).initFill(0);
-        for (w.stationSlice(), 0..) |st, i| {
-            counts.getPtr(st.shape).* += 1;
-            try std.testing.expect(@reduce(.And, st.pos >= world_min));
-            try std.testing.expect(@reduce(.And, st.pos <= world_min + world_size));
-            try std.testing.expect(w.terrain.onLand(st.pos, 60));
-            for (w.stations[0..i]) |other| try std.testing.expect(length(st.pos - other.pos) >= 260);
-            try std.testing.expectEqual(i >= 5, st.regional);
-            if (!st.regional) {
-                try std.testing.expect(@reduce(.And, st.pos >= Vec2{ 90, 150 }));
-                try std.testing.expect(@reduce(.And, st.pos <= Vec2{ 1190, 600 }));
-            }
-        }
-        for ([_]Shape{ .circle, .square, .triangle }) |shape| try std.testing.expectEqual(4, counts.get(shape));
-        try std.testing.expectEqual(1, counts.get(.mine));
-        try std.testing.expectEqual(1, counts.get(.factory));
-        var passenger = w;
-        try std.testing.expect(passenger.connect(0, 1));
-        try std.testing.expectEqual(1, passenger.services[0].train_count);
-        try std.testing.expect(w.connect(0, 3));
-        try std.testing.expect(w.connect(3, 4));
-        try std.testing.expect(w.connect(4, 1));
-        try std.testing.expectEqual(1, w.services[0].train_count);
-        try std.testing.expect(w.balance >= 300);
+        try expectPlayable(w);
     }
     // These layouts should recur in ordinary play, not just on a single lucky seed.
     try std.testing.expect(inland_lakes >= 30);
@@ -202,7 +280,8 @@ test "workers, ore and goods share a line with a full passenger train" {
 test "a ready-only line leaves the factory without its crate and delivers riders sooner" {
     var arrived: [2]f32 = undefined;
     var crates: [2]u32 = undefined;
-    for ([_]@import("freight.zig").Policy{ .wait, .ready_only }, &arrived, &crates) |policy, *at, *goods| {
+    const policies = [_]@import("freight.zig").Policy{ .wait, .ready_only };
+    for (policies, &arrived, &crates) |policy, *at, *goods| {
         var w = quietWorld();
         for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
         try std.testing.expect(w.connect(0, 3) and w.connect(3, 4) and w.connect(4, 1));
@@ -214,8 +293,13 @@ test "a ready-only line leaves the factory without its crate and delivers riders
         try std.testing.expectEqual(policy == .wait, w.industry.factory_time > 0);
         try std.testing.expectEqual(@as(u8, if (policy == .wait) 0 else 1), w.industry.ore);
         try std.testing.expectEqual(policy == .wait, t.stop == 2 and !t.moving);
-        try std.testing.expectEqual(if (policy == .wait) economy.Load.goods else null, t.holding_for);
-        while (w.delivered < train_capacity) w.update(1.0 / 60.0);
+        const expected_load: ?economy.Load = if (policy == .wait) .goods else null;
+        try std.testing.expectEqual(expected_load, t.holding_for);
+        try runUntil(&w, struct {
+            fn done(world: *const World) bool {
+                return world.delivered == train_capacity;
+            }
+        }.done);
         at.* = w.elapsed;
         // Riders get off before the wagon is unloaded.
         run(&w, 1);
@@ -317,7 +401,8 @@ test "a rider whose town left the line gives up their place to a new one" {
     // A town the line reaches again keeps its riders.
     try std.testing.expect(w.connect(1, 2));
     run(&w, 10);
-    try std.testing.expectEqual(sim.station_capacity - arrived, std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle));
+    const remaining = std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle);
+    try std.testing.expectEqual(sim.station_capacity - arrived, remaining);
 }
 
 test "riders bound for a town cut off by a moved line end get off and give up" {
@@ -389,7 +474,8 @@ test "the train stops at a middle station and only takes passengers going its wa
             return v.services[0].trains[0].moving and v.services[0].trains[0].stop == 2;
         }
     }.done);
-    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.services[0].trains[0].riders.slice());
+    const riders = w.services[0].trains[0].riders.slice();
+    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, riders);
     try std.testing.expectEqual(0, w.stations[1].waiting.len);
 
     run(&w, 40);

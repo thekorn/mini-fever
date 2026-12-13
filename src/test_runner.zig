@@ -96,7 +96,11 @@ pub fn main(init: std.process.Init) !void {
 
         if (std.testing.allocator_instance.deinit() > 0) {
             leak += 1;
-            Printer.status(.fail, "\n{s}\n\"{s}\" - Memory Leak\n{s}\n", .{ BORDER, friendly_name, BORDER });
+            Printer.status(
+                .fail,
+                "\n{s}\n\"{s}\" - Memory Leak\n{s}\n",
+                .{ BORDER, friendly_name, BORDER },
+            );
         }
 
         if (result) |_| {
@@ -109,7 +113,11 @@ pub fn main(init: std.process.Init) !void {
             else => {
                 status = .fail;
                 fail += 1;
-                Printer.status(.fail, "\n{s}\n\"{s}\" - {s}\n{s}\n", .{ BORDER, friendly_name, @errorName(err), BORDER });
+                Printer.status(
+                    .fail,
+                    "\n{s}\n\"{s}\" - {s}\n{s}\n",
+                    .{ BORDER, friendly_name, @errorName(err), BORDER },
+                );
                 if (@errorReturnTrace()) |trace| {
                     std.debug.dumpErrorReturnTrace(trace);
                 }
@@ -139,7 +147,8 @@ pub fn main(init: std.process.Init) !void {
 
     const total_tests = pass + fail;
     const status = if (fail == 0) Status.pass else Status.fail;
-    Printer.status(status, "\n{d} of {d} test{s} passed\n", .{ pass, total_tests, if (total_tests != 1) "s" else "" });
+    const plural = if (total_tests != 1) "s" else "";
+    Printer.status(status, "\n{d} of {d} test{s} passed\n", .{ pass, total_tests, plural });
     if (skip > 0) {
         Printer.status(.skip, "{d} test{s} skipped\n", .{ skip, if (skip != 1) "s" else "" });
     }
@@ -219,7 +228,8 @@ const SlowTracker = struct {
         if (slowest.count() < self.max) {
             // Capacity is fixed to the # of slow tests we want to track
             // If we've tracked fewer tests than this capacity, than always add
-            slowest.push(self.allocator, TestInfo{ .ns = ns, .name = test_name }) catch @panic("failed to track test timing");
+            const info: TestInfo = .{ .ns = ns, .name = test_name };
+            slowest.push(self.allocator, info) catch @panic("failed to track test timing");
             return ns;
         }
 
@@ -235,7 +245,8 @@ const SlowTracker = struct {
 
         // the previous fastest of our slow tests, has been pushed off.
         _ = slowest.popMin();
-        slowest.push(self.allocator, TestInfo{ .ns = ns, .name = test_name }) catch @panic("failed to track test timing");
+        const info: TestInfo = .{ .ns = ns, .name = test_name };
+        slowest.push(self.allocator, info) catch @panic("failed to track test timing");
         return ns;
     }
 
@@ -281,7 +292,10 @@ const Env = struct {
 pub const panic = std.debug.FullPanic(struct {
     pub fn panicFn(msg: []const u8, first_trace_addr: ?usize) noreturn {
         if (current_test) |ct| {
-            std.debug.print("\x1b[31m{s}\npanic running \"{s}\"\n{s}\x1b[0m\n", .{ BORDER, ct, BORDER });
+            std.debug.print(
+                "\x1b[31m{s}\npanic running \"{s}\"\n{s}\x1b[0m\n",
+                .{ BORDER, ct, BORDER },
+            );
         }
         std.debug.defaultPanic(msg, first_trace_addr);
     }

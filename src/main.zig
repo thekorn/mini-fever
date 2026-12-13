@@ -1,6 +1,7 @@
 //! mini-fever: drag from one station to another to build a line, then watch the train
 //! carry passengers back and forth.
 const std = @import("std");
+const assert = std.debug.assert;
 const c = @import("c");
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
@@ -17,18 +18,25 @@ const audio = @import("audio.zig");
 const ui = @import("ui.zig");
 const title = @import("title.zig");
 const panel = @import("panel.zig");
+const Music = @import("Music.zig");
 
 var player = @import("Player.zig"){};
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
-var scroll: f32 = 0;
+/// Wheel steps the scroll callback collected since a frame last took them.
+var scroll_steps: f32 = 0;
 var quitting = std.atomic.Value(bool).init(false);
+
+/// How long a rejected purchase stays on screen, unless the balance covers it sooner.
+const notice_duration_s = 3;
+/// Caps one frame's step, so a stall does not jump the simulation ahead.
+const frame_dt_s_max = 0.1;
 
 fn requestExit(_: std.posix.SIG) callconv(.c) void {
     quitting.store(true, .monotonic);
 }
 
-fn onScroll(_: ?*c.GLFWwindow, _: f64, y: f64) callconv(.c) void {
-    scroll += @floatCast(y);
+fn onScroll(_: ?*c.GLFWwindow, _: f64, y_steps: f64) callconv(.c) void {
+    scroll_steps += @floatCast(y_steps);
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
@@ -37,7 +45,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (c.glfwVulkanSupported() != c.GLFW_TRUE) return error.VulkanNotSupported;
 
     c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
-    const window = c.glfwCreateWindow(1280, 720, "mini fever", null, null) orelse return error.WindowCreationFailed;
+    const window = c.glfwCreateWindow(1280, 720, "mini fever", null, null) orelse
+        return error.WindowCreationFailed;
     defer c.glfwDestroyWindow(window);
     // Report a press even when the button is released again before the next poll.
     c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
@@ -47,7 +56,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var renderer = try Renderer.init(window);
     defer renderer.deinit();
 
-    var music = @import("Music.zig"){};
+    var music = Music{};
     player.target.store(music.gain(), .monotonic);
     if (!audio.init(&player)) std.log.warn("Audio unavailable, continuing without music", .{});
     defer audio.deinit();
@@ -60,189 +69,404 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
     for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |sig| std.posix.sigaction(sig, &action, null);
 
-    const debug = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
-    var server: ?Server = if (std.mem.eql(u8, debug, "0")) null else try Server.init();
-    defer if (server) |*s| s.deinit();
+    const debug_setting = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
+    var server: ?Server = if (std.mem.eql(u8, debug_setting, "0")) null else try Server.init();
+    defer if (server) |*debug_server| debug_server.deinit();
 
-    var world = sim.World.init(c.glfwGetTimerValue());
+    var game = Game{ .world = sim.World.init(c.glfwGetTimerValue()) };
     var playing = false;
     var live = Live{ .dir = init.environ.getPosix("MINI_FEVER_LIVE") orelse "" };
     defer live.close();
-    var camera = scene.Camera{};
-    var pan_from: ?sim.Vec2 = null;
-    var drag_from: ?usize = null;
-    var move_end = false;
-    var rejected_cost: ?u64 = null;
-    var notice_until: f64 = 0;
-    var paused = false;
-    var buttons = Edges{};
-    var keys = Edges{};
-    var shown_score: ?[2]u32 = null;
+    var controls_held = ControlsHeld{};
+    var score_shown: ?Score = null;
     var title_ui = ui.Ui{};
-    const hand = c.glfwCreateStandardCursor(c.GLFW_POINTING_HAND_CURSOR);
-    defer c.glfwDestroyCursor(hand);
-    var last = c.glfwGetTime();
+    const hand_cursor = c.glfwCreateStandardCursor(c.GLFW_POINTING_HAND_CURSOR);
+    defer c.glfwDestroyCursor(hand_cursor);
+    var last_time_s = c.glfwGetTime();
 
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
-        if (server) |*s| if (s.poll(&world, &paused, &playing, &music)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        if (server) |*debug_server| {
+            if (debug_server.poll(&game.world, &game.paused, &playing, &music)) {
+                c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+            }
+        }
         defer player.target.store(music.gain(), .monotonic);
-        const now = c.glfwGetTime();
-        const dt: f32 = @floatCast(@min(now - last, 0.1));
-        last = now;
+        const now_s = c.glfwGetTime();
+        const dt_s: f32 = @floatCast(@min(now_s - last_time_s, frame_dt_s_max));
+        last_time_s = now_s;
 
         // Sample sticky controls on both screens so title input never becomes a map gesture.
-        const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
-        const right = buttons.update(1, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_RIGHT));
-        const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
-        const remove = keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE));
-        const pause = keys.update(1, c.glfwGetKey(window, c.GLFW_KEY_SPACE));
-        const restart = keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R));
-        const add_train = keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T));
-        const fit = keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0));
-        const freight = keys.update(5, c.glfwGetKey(window, c.GLFW_KEY_F));
-        const next_line = keys.update(6, c.glfwGetKey(window, c.GLFW_KEY_TAB));
-        const shift = c.glfwGetKey(window, c.GLFW_KEY_LEFT_SHIFT) == c.GLFW_PRESS or c.glfwGetKey(window, c.GLFW_KEY_RIGHT_SHIFT) == c.GLFW_PRESS;
-        if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        const controls = controls_held.sample(window);
+        if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) {
+            c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        }
         if (!playing) {
-            scroll = 0;
-            const pointer = windowPointer(window);
-            var drawing = scene.Scene{ .vertices = &vertex_storage };
-            const size = title_ui.begin(&drawing, pointer.window, title.design, pointer.at, left);
-            playing = title.draw(&drawing, &title_ui, size, @floatCast(now));
-            c.glfwSetCursor(window, if (title_ui.hand and !playing) hand else null);
-            try renderer.draw(drawing.items(), size, title.background);
+            scroll_steps = 0;
+            playing = try drawTitle(window, &renderer, &title_ui, hand_cursor, .{
+                .left = controls.buttons.get(.left),
+                .now_s = now_s,
+            });
             continue;
         }
 
+        // Input: the panel claims the pointer first, then the map takes gestures and keys.
         try renderer.ensurePanel();
-        const board = boardInput(window);
-        const pointer = board.pointer;
-        const captured = panel.frame(board.header_bottom, &world, &music);
-        if (rejected_cost) |cost| {
-            if (now >= notice_until or world.balance >= cost) rejected_cost = null;
-        }
-        const over_map = !captured and scene.overMap(pointer);
-        if (fit == .pressed) {
-            camera.target = board_view.fit_zoom;
-            camera.anchor = scene.board_size * sim.splat(0.5);
-        }
-        const pan = if (pan_from) |start| pointer - start else sim.splat(0);
-        camera.update(dt, pointer, if (over_map) scroll else 0, pan);
-        scroll = 0;
-        const cursor = camera.unproject(pointer);
-        const hover = if (over_map) world.stationAt(cursor, @max(board_view.pick_radius, 16 / camera.zoom)) else null;
+        const pointer = boardPointer(window);
+        const panel_captured = panel.frame(pointer.header_bottom, &game.world, &music);
+        const pointing = game.applyInput(.{
+            .controls = controls,
+            .pointer = pointer.position,
+            .over_map = !panel_captured and scene.overMap(pointer.position),
+            .scroll_steps = scroll_steps,
+            .now_s = now_s,
+            .dt_s = dt_s,
+        });
+        scroll_steps = 0;
 
-        // Choose the gesture once, so passing over a station never steals a pan.
-        // The line controls act on one line at a time. Keep it for the length of a drag.
-        if (next_line == .pressed and drag_from == null) world.selected = 1 - world.selected;
-        if (over_map and left == .pressed and pan_from == null) {
-            drag_from = hover;
-            // Shift on a line end moves that end; any other drag extends as before.
-            move_end = if (hover) |from| shift and endpoint.anchor(&world.services[world.selected], from) != null else false;
-        }
-        if (over_map and (middle == .pressed or (left == .pressed and hover == null))) pan_from = pointer;
-        if (pan_from != null) pan_from = if (buttons.down[2] or (buttons.down[0] and drag_from == null)) pointer else null;
-        if (left == .released) {
-            if (drag_from) |a| if (hover) |b| {
-                const service = &world.services[world.selected];
-                if (move_end) {
-                    if (endpoint.cost(&world, service, a, b)) |cost| {
-                        rejected_cost = if (endpoint.move(&world, service, a, b)) null else cost;
-                        notice_until = now + 3;
-                    }
-                } else if (!world.connect(a, b) and world.canConnect(a, b)) {
-                    rejected_cost = world.connectionCost(a, b);
-                    notice_until = now + 3;
-                } else rejected_cost = null;
-            };
-            drag_from = null;
-            move_end = false;
-        }
-        // Right-click a line to remove it, or press Backspace to remove the selected one.
-        if (right == .pressed and over_map and drag_from == null) {
-            if (network.lineAt(&world, cursor, 24)) |index| {
-                world.selected = index;
-                world.disconnect();
-            }
-        }
-        if (remove == .pressed) world.disconnect();
-        if (pause == .pressed) paused = !paused;
-        if (freight == .pressed) world.services[world.selected].freight.toggle();
-        if (add_train == .pressed) {
-            const service = &world.services[world.selected];
-            // Shift+T retires the newest train, which stops its running cost. The track stays.
-            if (shift) {
-                if (service.train_count > 0) _ = operating.retire(&world, service, service.train_count - 1);
-                rejected_cost = null;
-            } else if (!world.addTrain() and service.line != null and service.train_count < sim.max_trains) {
-                rejected_cost = sim.train_price;
-                notice_until = now + 3;
-            } else rejected_cost = null;
-        }
-        if (restart == .pressed) {
-            world = sim.World.init(c.glfwGetTimerValue());
-            rejected_cost = null;
-            drag_from = null;
-            move_end = false;
-            camera = .{};
-            pan_from = null;
-        }
+        // Simulation.
+        if (!game.paused) game.world.update(dt_s);
+        showScore(window, &score_shown, &game.world);
 
-        if (!paused) world.update(dt);
-
-        const score = [2]u32{ world.delivered, world.missed };
-        if (shown_score == null or !std.mem.eql(u32, &shown_score.?, &score)) {
-            shown_score = score;
-            var caption: [128]u8 = undefined;
-            const text = std.mem.print(caption[0 .. caption.len - 1], "mini fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
-            caption[text.len] = 0;
-            c.glfwSetWindowTitle(window, &caption);
-        }
-
+        // Drawing.
         if (live.dir.len != 0) live.poll();
         var view = frame.Frame{
-            .world = &world,
-            .camera = camera,
-            .ui = .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost, .move_end = move_end },
+            .world = &game.world,
+            .camera = game.camera,
+            .ui = game.overlay(pointing),
             .vertices = &vertex_storage,
         };
-        const count = live.draw(&view);
-        try renderer.draw(vertex_storage[0..count], scene.board_size, view.background);
+        const vertex_count = live.draw(&view);
+        try renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
     }
 }
 
-/// Turns polled button states into press and release events.
-const Edges = struct {
-    down: [8]bool = @splat(false),
+/// The state of one game on the map. A restart resets all of it except the pause.
+const Game = struct {
+    world: sim.World,
+    camera: scene.Camera = .{},
+    gesture: Gesture = .{},
+    notice: Notice = .{},
+    paused: bool = false,
 
-    fn update(e: *Edges, slot: usize, state: c_int) ui.Edge {
-        const was = e.down[slot];
-        e.down[slot] = state == c.GLFW_PRESS;
-        if (e.down[slot] == was) return .none;
-        return if (e.down[slot]) .pressed else .released;
+    /// Applies one frame of map input in the order players rely on: camera first, then
+    /// gestures, then key commands.
+    fn applyInput(game: *Game, input: MapInput) Pointing {
+        // The panel may have spent or earned money this frame, so expire against the new balance.
+        game.notice.expire(input.now_s, game.world.balance);
+        game.steerCamera(input);
+        const cursor = game.camera.unproject(input.pointer);
+        const pick_radius = @max(board_view.pick_radius, 16 / game.camera.zoom);
+        const pointing = Pointing{
+            .cursor = cursor,
+            .hover = if (input.over_map) game.world.stationAt(cursor, pick_radius) else null,
+        };
+        game.applyGestures(input, pointing);
+        game.applyCommands(input);
+        return pointing;
+    }
+
+    fn steerCamera(game: *Game, input: MapInput) void {
+        if (input.controls.commands.get(.fit) == .pressed) {
+            game.camera.target = board_view.fit_zoom;
+            game.camera.anchor = scene.board_size * sim.splat(0.5);
+        }
+        const pan = if (game.gesture.pan_from) |start| input.pointer - start else sim.splat(0);
+        const scroll = if (input.over_map) input.scroll_steps else 0;
+        game.camera.update(input.dt_s, input.pointer, scroll, pan);
+    }
+
+    fn applyGestures(game: *Game, input: MapInput, pointing: Pointing) void {
+        const controls = input.controls;
+        const left = controls.buttons.get(.left);
+        const gesture = &game.gesture;
+        // Choose the gesture once, so passing over a station never steals a pan.
+        // The line controls act on one line at a time. Keep it for the length of a drag.
+        if (controls.commands.get(.next_line) == .pressed and gesture.drag_from == null) {
+            game.world.selected = 1 - game.world.selected;
+        }
+        if (input.over_map and left == .pressed and gesture.pan_from == null) {
+            gesture.drag_from = pointing.hover;
+            // Shift on a line end moves that end; any other drag extends as before.
+            gesture.move_end = if (pointing.hover) |from|
+                controls.shift and endpoint.anchor(game.selectedService(), from) != null
+            else
+                false;
+        }
+        const pan_pressed = controls.buttons.get(.middle) == .pressed or
+            (left == .pressed and pointing.hover == null);
+        if (input.over_map and pan_pressed) gesture.pan_from = input.pointer;
+        if (gesture.pan_from != null) {
+            const held = controls.held;
+            const pan_held = held.get(.middle) or (held.get(.left) and gesture.drag_from == null);
+            gesture.pan_from = if (pan_held) input.pointer else null;
+        }
+        if (left == .released) game.finishDrag(pointing.hover, input.now_s);
+        // Right-click a line to remove it, or press Backspace to remove the selected one.
+        const right = controls.buttons.get(.right);
+        if (right == .pressed and input.over_map and gesture.drag_from == null) {
+            if (network.lineAt(&game.world, pointing.cursor, 24)) |index| {
+                game.world.selected = index;
+                game.world.disconnect();
+            }
+        }
+    }
+
+    fn finishDrag(game: *Game, hover: ?usize, now_s: f64) void {
+        defer {
+            game.gesture.drag_from = null;
+            game.gesture.move_end = false;
+        }
+        const from = game.gesture.drag_from orelse return;
+        const to = hover orelse return;
+        const service = game.selectedService();
+        if (game.gesture.move_end) {
+            const cost = endpoint.cost(&game.world, service, from, to) orelse return;
+            const moved = endpoint.move(&game.world, service, from, to);
+            game.notice.show(if (moved) null else cost, now_s);
+        } else if (!game.world.connect(from, to) and game.world.canConnect(from, to)) {
+            game.notice.show(game.world.connectionCost(from, to), now_s);
+        } else {
+            game.notice.clear();
+        }
+    }
+
+    fn applyCommands(game: *Game, input: MapInput) void {
+        const commands = input.controls.commands;
+        if (commands.get(.remove_line) == .pressed) game.world.disconnect();
+        if (commands.get(.pause) == .pressed) game.paused = !game.paused;
+        if (commands.get(.freight) == .pressed) game.selectedService().freight.toggle();
+        if (commands.get(.train) == .pressed) {
+            if (input.controls.shift) {
+                game.retireTrain();
+            } else {
+                game.addTrain(input.now_s);
+            }
+        }
+        if (commands.get(.restart) == .pressed) game.restart(c.glfwGetTimerValue());
+    }
+
+    fn addTrain(game: *Game, now_s: f64) void {
+        const service = game.selectedService();
+        const added = game.world.addTrain();
+        if (!added and service.line != null and service.train_count < sim.max_trains) {
+            game.notice.show(sim.train_price, now_s);
+        } else {
+            game.notice.clear();
+        }
+    }
+
+    /// Retires the newest train, which stops its running cost. The track stays.
+    fn retireTrain(game: *Game) void {
+        const service = game.selectedService();
+        if (service.train_count > 0) {
+            const retired = operating.retire(&game.world, service, service.train_count - 1);
+            assert(retired);
+        }
+        game.notice.clear();
+    }
+
+    fn restart(game: *Game, seed: u64) void {
+        game.world = sim.World.init(seed);
+        game.camera = .{};
+        game.gesture = .{};
+        game.notice.clear();
+    }
+
+    fn selectedService(game: *Game) *sim.Service {
+        return &game.world.services[game.world.selected];
+    }
+
+    fn overlay(game: *const Game, pointing: Pointing) scene.Ui {
+        return .{
+            .cursor = pointing.cursor,
+            .hover = pointing.hover,
+            .drag_from = game.gesture.drag_from,
+            .paused = game.paused,
+            .rejected_cost = game.notice.rejected_cost,
+            .move_end = game.gesture.move_end,
+        };
     }
 };
 
+/// One frame of map input, in board coordinates.
+const MapInput = struct {
+    controls: Controls,
+    pointer: sim.Vec2,
+    /// The pointer is over the map and no panel window has claimed it.
+    over_map: bool,
+    scroll_steps: f32,
+    now_s: f64,
+    dt_s: f32,
+};
+
+/// Where the pointer lands on the board after this frame's camera move.
+const Pointing = struct {
+    cursor: sim.Vec2,
+    hover: ?usize,
+};
+
+/// A pan or a drag from a station, carried from the press to the release.
+const Gesture = struct {
+    pan_from: ?sim.Vec2 = null,
+    drag_from: ?usize = null,
+    /// The drag moves the end of the line it started on instead of extending it.
+    move_end: bool = false,
+};
+
+/// The price of the last purchase the balance could not cover.
+const Notice = struct {
+    rejected_cost: ?u64 = null,
+    until_s: f64 = 0,
+
+    fn show(notice: *Notice, rejected_cost: ?u64, now_s: f64) void {
+        notice.rejected_cost = rejected_cost;
+        notice.until_s = now_s + notice_duration_s;
+    }
+
+    fn clear(notice: *Notice) void {
+        notice.rejected_cost = null;
+    }
+
+    fn expire(notice: *Notice, now_s: f64, balance: u64) void {
+        const cost = notice.rejected_cost orelse return;
+        if (now_s >= notice.until_s or balance >= cost) notice.clear();
+    }
+};
+
+const Button = enum { left, right, middle };
+const Command = enum { remove_line, pause, restart, train, fit, freight, next_line };
+
+const button_codes = std.EnumArray(Button, c_int).init(.{
+    .left = c.GLFW_MOUSE_BUTTON_LEFT,
+    .right = c.GLFW_MOUSE_BUTTON_RIGHT,
+    .middle = c.GLFW_MOUSE_BUTTON_MIDDLE,
+});
+const command_keys = std.EnumArray(Command, c_int).init(.{
+    .remove_line = c.GLFW_KEY_BACKSPACE,
+    .pause = c.GLFW_KEY_SPACE,
+    .restart = c.GLFW_KEY_R,
+    .train = c.GLFW_KEY_T,
+    .fit = c.GLFW_KEY_0,
+    .freight = c.GLFW_KEY_F,
+    .next_line = c.GLFW_KEY_TAB,
+});
+
+/// One frame of controls: what changed since the previous poll and what is still held.
+const Controls = struct {
+    buttons: std.EnumArray(Button, ui.Edge),
+    commands: std.EnumArray(Command, ui.Edge),
+    held: std.EnumArray(Button, bool),
+    /// Shift turns a drag from a line end into an end move, and T into a retirement.
+    shift: bool,
+};
+
+/// The control levels from the previous poll, kept to turn levels into edges.
+const ControlsHeld = struct {
+    buttons: std.EnumArray(Button, bool) = .initFill(false),
+    commands: std.EnumArray(Command, bool) = .initFill(false),
+
+    fn sample(held: *ControlsHeld, window: *c.GLFWwindow) Controls {
+        var buttons = std.EnumArray(Button, ui.Edge).initFill(.none);
+        for (&held.buttons.values, &buttons.values, button_codes.values) |*down, *edge, code| {
+            edge.* = edgeOf(down, c.glfwGetMouseButton(window, code));
+        }
+        var commands = std.EnumArray(Command, ui.Edge).initFill(.none);
+        for (&held.commands.values, &commands.values, command_keys.values) |*down, *edge, key| {
+            edge.* = edgeOf(down, c.glfwGetKey(window, key));
+        }
+        return .{
+            .buttons = buttons,
+            .commands = commands,
+            .held = held.buttons,
+            .shift = shiftHeld(window),
+        };
+    }
+};
+
+/// Turns a polled button state into a press or release, remembering the new level.
+fn edgeOf(down: *bool, state: c_int) ui.Edge {
+    const was_down = down.*;
+    down.* = state == c.GLFW_PRESS;
+    if (down.* == was_down) return .none;
+    return if (down.*) .pressed else .released;
+}
+
+fn shiftHeld(window: *c.GLFWwindow) bool {
+    if (c.glfwGetKey(window, c.GLFW_KEY_LEFT_SHIFT) == c.GLFW_PRESS) return true;
+    return c.glfwGetKey(window, c.GLFW_KEY_RIGHT_SHIFT) == c.GLFW_PRESS;
+}
+
+/// Draws the title screen and reports whether the player started a game.
+fn drawTitle(
+    window: *c.GLFWwindow,
+    renderer: *Renderer,
+    title_ui: *ui.Ui,
+    hand_cursor: ?*c.GLFWcursor,
+    input: struct { left: ui.Edge, now_s: f64 },
+) !bool {
+    const pointer = windowPointer(window);
+    var drawing = scene.Scene{ .vertices = &vertex_storage };
+    const size = title_ui.begin(
+        &drawing,
+        pointer.window_size,
+        title.design,
+        pointer.position,
+        input.left,
+    );
+    const playing = title.draw(&drawing, title_ui, size, @floatCast(input.now_s));
+    c.glfwSetCursor(window, if (title_ui.hand and !playing) hand_cursor else null);
+    try renderer.draw(drawing.items(), size, title.background);
+    return playing;
+}
+
+const Score = struct { delivered: u32, missed: u32 };
+
+/// Shows the score in the window title, rewriting it only when the score changes.
+fn showScore(window: *c.GLFWwindow, score_shown: *?Score, world: *const sim.World) void {
+    const score = Score{ .delivered = world.delivered, .missed = world.missed };
+    if (score_shown.*) |shown| {
+        if (std.meta.eql(shown, score)) return;
+    }
+    score_shown.* = score;
+    // Two u32 values print in at most 20 digits, so the caption always fits.
+    var caption: [128]u8 = undefined;
+    const text = std.mem.printSentinel(
+        &caption,
+        "mini fever  |  delivered {d}  |  gave up {d}",
+        .{ score.delivered, score.missed },
+        0,
+    ) catch unreachable;
+    c.glfwSetWindowTitle(window, text.ptr);
+}
+
 /// The cursor and the window size, both in window coordinates.
-fn windowPointer(window: *c.GLFWwindow) struct { at: sim.Vec2, window: sim.Vec2 } {
+const WindowPointer = struct { position: sim.Vec2, window_size: sim.Vec2 };
+
+fn windowPointer(window: *c.GLFWwindow) WindowPointer {
     var x: f64 = 0;
     var y: f64 = 0;
     c.glfwGetCursorPos(window, &x, &y);
-    var w: c_int = 0;
-    var h: c_int = 0;
-    c.glfwGetWindowSize(window, &w, &h);
-    return .{ .at = .{ @floatCast(x), @floatCast(y) }, .window = .{ @floatFromInt(@max(w, 1)), @floatFromInt(@max(h, 1)) } };
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.glfwGetWindowSize(window, &width, &height);
+    return .{
+        .position = .{ @floatCast(x), @floatCast(y) },
+        .window_size = .{ @floatFromInt(@max(width, 1)), @floatFromInt(@max(height, 1)) },
+    };
 }
 
+/// The cursor in board coordinates, and where the header ends in window coordinates.
+const BoardPointer = struct { position: sim.Vec2, header_bottom: f32 };
+
 /// Undo the window fit and centering before applying the inverse camera.
-fn boardInput(window: *c.GLFWwindow) struct { pointer: sim.Vec2, header_bottom: f32 } {
+fn boardPointer(window: *c.GLFWwindow) BoardPointer {
     const pointer = windowPointer(window);
-    const size = pointer.window;
+    const size = pointer.window_size;
     const scale = @min(size[0] / scene.board_size[0], size[1] / scene.board_size[1]);
     const offset = (size - scene.board_size * sim.splat(scale)) * sim.splat(0.5);
     return .{
-        .pointer = (pointer.at - offset) / sim.splat(scale),
+        .position = (pointer.position - offset) / sim.splat(scale),
         .header_bottom = offset[1] + scene.top_bar * scale,
     };
 }

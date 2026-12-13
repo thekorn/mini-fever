@@ -38,7 +38,10 @@ test "an unpaid train can reach either end and only owes one bill after waiting"
 
 test "retirement loses only this train's riders and keeps the rest in order" {
     var w = sim.World.init(1);
-    var s: sim.Service = .{ .trains = .{ .{ .stop = 2 }, .{ .stop = 0 }, .{ .stop = 1 } }, .train_count = 3 };
+    var s: sim.Service = .{
+        .trains = .{ .{ .stop = 2 }, .{ .stop = 0 }, .{ .stop = 1 } },
+        .train_count = 3,
+    };
     s.trains[1].riders.push(.square);
     s.trains[2].riders.push(.circle);
     w.missed = 5;

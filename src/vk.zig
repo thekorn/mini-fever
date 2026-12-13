@@ -1,6 +1,7 @@
 //! Vulkan renderer for flat 2D geometry: each frame it draws one list of colored triangles,
 //! with 4x multisampling for smooth edges. Uses Vulkan 1.3 dynamic rendering.
 const std = @import("std");
+const assert = std.debug.assert;
 const builtin = @import("builtin");
 const c = @import("c");
 const panel = @import("panel.zig");
@@ -40,6 +41,26 @@ fn check(result: c.VkResult) !void {
     return error.VulkanFailed;
 }
 
+/// Returns how many entries an enumeration wrote into an array of `capacity` entries.
+/// VK_INCOMPLETE means more entries exist than fit; the ones written are valid, so the
+/// renderer works with them instead of failing.
+fn checkEnumeration(result: c.VkResult, count: u32, capacity: usize, what: []const u8) !u32 {
+    if (result == c.VK_INCOMPLETE) {
+        log.warn("considering only the first {d} {s}", .{ count, what });
+    } else {
+        try check(result);
+    }
+    assert(count <= capacity);
+    return count;
+}
+
+fn createSemaphore(device: c.VkDevice) !c.VkSemaphore {
+    var semaphore: c.VkSemaphore = null;
+    const info: c.VkSemaphoreCreateInfo = .{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    try check(c.vkCreateSemaphore(device, &info, null, &semaphore));
+    return semaphore;
+}
+
 pub const Renderer = struct {
     window: *c.GLFWwindow,
     instance: c.VkInstance = null,
@@ -69,11 +90,16 @@ pub const Renderer = struct {
     resized: bool = false,
     panel_ready: bool = false,
 
+    // Vulkan leaves a create call's output undefined when it fails, so every handle is
+    // created into a local and stored only on success. A partial init then holds only real
+    // handles or null, and deinit destroys exactly what exists.
     pub fn init(window: *c.GLFWwindow) !Renderer {
         var r: Renderer = .{ .window = window };
         errdefer r.deinit();
         try r.createInstance();
-        try check(c.glfwCreateWindowSurface(r.instance, window, null, &r.surface));
+        var surface: c.VkSurfaceKHR = null;
+        try check(c.glfwCreateWindowSurface(r.instance, window, null, &surface));
+        r.surface = surface;
         try r.pickDevice();
         try r.createDevice();
         try r.createSwapchain();
@@ -100,7 +126,8 @@ pub const Renderer = struct {
 
     pub fn deinit(r: *Renderer) void {
         if (r.device) |dev| {
-            _ = c.vkDeviceWaitIdle(dev);
+            // Teardown cannot fail, so a device that never goes idle is only reported.
+            check(c.vkDeviceWaitIdle(dev)) catch log.warn("destroying a busy device", .{});
             if (r.panel_ready) panel.deinit();
             for (&r.frames) |*f| {
                 c.vkDestroySemaphore(dev, f.image_available, null);
@@ -124,11 +151,14 @@ pub const Renderer = struct {
 
     fn createInstance(r: *Renderer) !void {
         var ext_count: u32 = 0;
-        const glfw_exts = c.glfwGetRequiredInstanceExtensions(&ext_count) orelse return error.NoVulkanSurfaceSupport;
+        const glfw_exts = c.glfwGetRequiredInstanceExtensions(&ext_count) orelse
+            return error.NoVulkanSurfaceSupport;
         var exts: [16][*c]const u8 = undefined;
+        // Leave room for the portability extension below.
+        if (ext_count + 1 > exts.len) return error.TooManyInstanceExtensions;
         for (0..ext_count) |i| exts[i] = glfw_exts[i];
         var flags: c.VkInstanceCreateFlags = 0;
-        if (builtin.os.tag == .macos) {
+        if (builtin.target.os.tag == .macos) {
             // MoltenVK is a "portability" driver that the loader hides unless asked for.
             exts[ext_count] = "VK_KHR_portability_enumeration";
             ext_count += 1;
@@ -138,7 +168,9 @@ pub const Renderer = struct {
         // Debug builds turn on the validation layer when it is installed.
         const validation: [*c]const u8 = "VK_LAYER_KHRONOS_validation";
         var layer_count: u32 = 0;
-        if (builtin.mode == .debug and hasLayer(std.mem.span(validation))) layer_count = 1;
+        if (builtin.mode == .debug) {
+            if (try hasLayer(std.mem.span(validation))) layer_count = 1;
+        }
 
         const app: c.VkApplicationInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -146,6 +178,7 @@ pub const Renderer = struct {
             .pEngineName = "mini-fever",
             .apiVersion = c.VK_API_VERSION_1_3,
         };
+        var instance: c.VkInstance = null;
         try check(c.vkCreateInstance(&.{
             .sType = c.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
             .flags = flags,
@@ -154,30 +187,34 @@ pub const Renderer = struct {
             .ppEnabledExtensionNames = &exts,
             .enabledLayerCount = layer_count,
             .ppEnabledLayerNames = &validation,
-        }, null, &r.instance));
+        }, null, &instance));
+        r.instance = instance;
     }
 
-    fn hasLayer(name: []const u8) bool {
+    fn hasLayer(name: []const u8) !bool {
         var props: [64]c.VkLayerProperties = undefined;
         var count: u32 = props.len;
-        _ = c.vkEnumerateInstanceLayerProperties(&count, &props);
+        const result = c.vkEnumerateInstanceLayerProperties(&count, &props);
+        count = try checkEnumeration(result, count, props.len, "instance layers");
         for (props[0..count]) |p| {
             if (std.mem.eql(u8, std.mem.sliceTo(&p.layerName, 0), name)) return true;
         }
         return false;
     }
 
-    /// Picks a Vulkan 1.3 device that can draw and present to the window, preferring a discrete GPU.
+    /// Picks a Vulkan 1.3 device that can draw and present to the window,
+    /// preferring a discrete GPU.
     fn pickDevice(r: *Renderer) !void {
         var devices: [16]c.VkPhysicalDevice = undefined;
         var count: u32 = devices.len;
-        _ = c.vkEnumeratePhysicalDevices(r.instance, &count, &devices);
+        const result = c.vkEnumeratePhysicalDevices(r.instance, &count, &devices);
+        count = try checkEnumeration(result, count, devices.len, "GPUs");
         var best_score: i32 = -1;
         for (devices[0..count]) |pd| {
             var props: c.VkPhysicalDeviceProperties = undefined;
             c.vkGetPhysicalDeviceProperties(pd, &props);
             if (props.apiVersion < c.VK_API_VERSION_1_3) continue;
-            const family = r.findQueueFamily(pd) orelse continue;
+            const family = try r.findQueueFamily(pd) orelse continue;
             const score: i32 = switch (props.deviceType) {
                 c.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU => 3,
                 c.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU => 2,
@@ -188,20 +225,25 @@ pub const Renderer = struct {
             r.physical = pd;
             r.queue_family = family;
             const counts = props.limits.framebufferColorSampleCounts;
-            r.samples = if (counts & c.VK_SAMPLE_COUNT_4_BIT != 0) c.VK_SAMPLE_COUNT_4_BIT else c.VK_SAMPLE_COUNT_1_BIT;
+            r.samples = c.VK_SAMPLE_COUNT_1_BIT;
+            if (counts & c.VK_SAMPLE_COUNT_4_BIT != 0) r.samples = c.VK_SAMPLE_COUNT_4_BIT;
             log.info("using {s}", .{std.mem.sliceTo(&props.deviceName, 0)});
         }
         if (r.physical == null) return error.NoSuitableGpu;
     }
 
-    fn findQueueFamily(r: *Renderer, pd: c.VkPhysicalDevice) ?u32 {
+    fn findQueueFamily(r: *Renderer, pd: c.VkPhysicalDevice) !?u32 {
         var families: [16]c.VkQueueFamilyProperties = undefined;
         var count: u32 = families.len;
+        // This query cannot fail: it writes as many families as fit and reports that count.
         c.vkGetPhysicalDeviceQueueFamilyProperties(pd, &count, &families);
+        assert(count <= families.len);
         for (families[0..count], 0..) |f, i| {
-            var present: c.VkBool32 = c.VK_FALSE;
-            _ = c.vkGetPhysicalDeviceSurfaceSupportKHR(pd, @intCast(i), r.surface, &present);
-            if (f.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0 and present == c.VK_TRUE) return @intCast(i);
+            const index: u32 = @intCast(i);
+            if (f.queueFlags & c.VK_QUEUE_GRAPHICS_BIT == 0) continue;
+            var supported: c.VkBool32 = c.VK_FALSE;
+            try check(c.vkGetPhysicalDeviceSurfaceSupportKHR(pd, index, r.surface, &supported));
+            if (supported == c.VK_TRUE) return index;
         }
         return null;
     }
@@ -209,12 +251,13 @@ pub const Renderer = struct {
     fn createDevice(r: *Renderer) !void {
         const priority: f32 = 1;
         var exts: [2][*c]const u8 = .{ "VK_KHR_swapchain", "VK_KHR_portability_subset" };
-        const ext_count: u32 = if (builtin.os.tag == .macos) 2 else 1;
+        const ext_count: u32 = if (builtin.target.os.tag == .macos) 2 else 1;
         var features13: c.VkPhysicalDeviceVulkan13Features = .{
             .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
             .dynamicRendering = c.VK_TRUE,
             .synchronization2 = c.VK_TRUE,
         };
+        var device: c.VkDevice = null;
         try check(c.vkCreateDevice(r.physical, &.{
             .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext = &features13,
@@ -227,41 +270,23 @@ pub const Renderer = struct {
             },
             .enabledExtensionCount = ext_count,
             .ppEnabledExtensionNames = &exts,
-        }, null, &r.device));
+        }, null, &device));
+        r.device = device;
         c.vkGetDeviceQueue(r.device, r.queue_family, 0, &r.queue);
     }
 
     fn createSwapchain(r: *Renderer) !void {
+        // Rebuilding starts from released resources, so no slot can be overwritten while live.
+        assert(r.image_count == 0);
+        assert(r.msaa.image == null);
+        assert(r.depth.image == null);
         var caps: c.VkSurfaceCapabilitiesKHR = undefined;
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r.physical, r.surface, &caps));
-
-        // Colors are authored in sRGB and blended as-is, so a UNORM target shows them unchanged.
-        var formats: [32]c.VkSurfaceFormatKHR = undefined;
-        var format_count: u32 = formats.len;
-        _ = c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &format_count, &formats);
-        // Other color spaces (MoltenVK lists extended and HDR ones) need VK_EXT_swapchain_colorspace.
-        var chosen = formats[0];
-        for (formats[0..format_count]) |f| {
-            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
-            if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM or f.format == c.VK_FORMAT_R8G8B8A8_UNORM) {
-                chosen = f;
-                break;
-            }
-        }
+        const chosen = try r.chooseSurfaceFormat();
         r.format = chosen.format;
+        r.extent = r.chooseExtent(caps);
 
-        if (caps.currentExtent.width != std.math.maxInt(u32)) {
-            r.extent = caps.currentExtent;
-        } else {
-            var w: c_int = 0;
-            var h: c_int = 0;
-            c.glfwGetFramebufferSize(r.window, &w, &h);
-            r.extent = .{
-                .width = std.math.clamp(@as(u32, @intCast(w)), caps.minImageExtent.width, caps.maxImageExtent.width),
-                .height = std.math.clamp(@as(u32, @intCast(h)), caps.minImageExtent.height, caps.maxImageExtent.height),
-            };
-        }
-
+        if (caps.minImageCount > max_images) return error.TooManySwapchainImages;
         var image_count = caps.minImageCount + 1;
         if (caps.maxImageCount != 0) image_count = @min(image_count, caps.maxImageCount);
         image_count = @min(image_count, max_images);
@@ -271,7 +296,10 @@ pub const Renderer = struct {
             composite = caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha +% 1);
         }
 
+        // Creation retires the old swapchain even when it fails, but the old one still has
+        // to be destroyed, so it stays in r.swapchain until its replacement exists.
         const old = r.swapchain;
+        var swapchain: c.VkSwapchainKHR = null;
         try check(c.vkCreateSwapchainKHR(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface = r.surface,
@@ -287,24 +315,79 @@ pub const Renderer = struct {
             .presentMode = c.VK_PRESENT_MODE_FIFO_KHR,
             .clipped = c.VK_TRUE,
             .oldSwapchain = old,
-        }, null, &r.swapchain));
+        }, null, &swapchain));
         if (old != null) c.vkDestroySwapchainKHR(r.device, old, null);
+        r.swapchain = swapchain;
 
-        r.image_count = max_images;
-        try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &r.image_count, &r.images));
-        for (0..r.image_count) |i| {
-            r.views[i] = try r.createView(r.images[i], r.format, c.VK_IMAGE_ASPECT_COLOR_BIT);
-            try check(c.vkCreateSemaphore(r.device, &.{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, null, &r.render_finished[i]));
-        }
-
+        try r.createSwapchainImages();
         // The multisampled image is drawn into, then resolved into the swapchain image.
-        r.msaa = try r.createAttachment(r.format, c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, c.VK_IMAGE_ASPECT_COLOR_BIT);
-        r.depth = try r.createAttachment(depth_format, c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, c.VK_IMAGE_ASPECT_DEPTH_BIT);
+        r.msaa = try r.createAttachment(
+            r.format,
+            c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            c.VK_IMAGE_ASPECT_COLOR_BIT,
+        );
+        r.depth = try r.createAttachment(
+            depth_format,
+            c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            c.VK_IMAGE_ASPECT_DEPTH_BIT,
+        );
     }
 
-    fn createAttachment(r: *Renderer, format: c.VkFormat, usage: c.VkImageUsageFlags, aspect: c.VkImageAspectFlags) !Attachment {
+    /// Colors are authored in sRGB and blended as-is, so a UNORM target shows them unchanged.
+    fn chooseSurfaceFormat(r: *const Renderer) !c.VkSurfaceFormatKHR {
+        var formats: [32]c.VkSurfaceFormatKHR = undefined;
+        var count: u32 = formats.len;
+        const result =
+            c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &count, &formats);
+        count = try checkEnumeration(result, count, formats.len, "surface formats");
+        if (count == 0) return error.NoSurfaceFormat;
+        // Other color spaces (MoltenVK lists extended and HDR ones) need
+        // VK_EXT_swapchain_colorspace.
+        for (formats[0..count]) |f| {
+            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
+            if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM) return f;
+            if (f.format == c.VK_FORMAT_R8G8B8A8_UNORM) return f;
+        }
+        return formats[0];
+    }
+
+    /// Surfaces that leave the size to the swapchain get the framebuffer size, within limits.
+    fn chooseExtent(r: *const Renderer, caps: c.VkSurfaceCapabilitiesKHR) c.VkExtent2D {
+        if (caps.currentExtent.width != std.math.maxInt(u32)) return caps.currentExtent;
+        var w: c_int = 0;
+        var h: c_int = 0;
+        c.glfwGetFramebufferSize(r.window, &w, &h);
+        const min = caps.minImageExtent;
+        const max = caps.maxImageExtent;
+        return .{
+            .width = std.math.clamp(@as(u32, @intCast(w)), min.width, max.width),
+            .height = std.math.clamp(@as(u32, @intCast(h)), min.height, max.height),
+        };
+    }
+
+    fn createSwapchainImages(r: *Renderer) !void {
+        var count: u32 = 0;
+        try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &count, null));
+        // Acquire may return any of the images, so each needs a slot: dropping the extra
+        // ones would leave indices without a view or semaphore.
+        if (count > max_images) return error.TooManySwapchainImages;
+        try check(c.vkGetSwapchainImagesKHR(r.device, r.swapchain, &count, &r.images));
+        for (0..count) |i| {
+            r.views[i] = try r.createView(r.images[i], r.format, c.VK_IMAGE_ASPECT_COLOR_BIT);
+            r.render_finished[i] = try createSemaphore(r.device);
+        }
+        r.image_count = count;
+    }
+
+    fn createAttachment(
+        r: *Renderer,
+        format: c.VkFormat,
+        usage: c.VkImageUsageFlags,
+        aspect: c.VkImageAspectFlags,
+    ) !Attachment {
         var a: Attachment = .{};
-        errdefer r.destroyAttachment(a);
+        errdefer r.destroyAttachment(&a);
+        var image: c.VkImage = null;
         try check(c.vkCreateImage(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = c.VK_IMAGE_TYPE_2D,
@@ -317,7 +400,8 @@ pub const Renderer = struct {
             .usage = usage | c.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
             .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
-        }, null, &a.image));
+        }, null, &image));
+        a.image = image;
         var requirements: c.VkMemoryRequirements = undefined;
         c.vkGetImageMemoryRequirements(r.device, a.image, &requirements);
         a.memory = try r.allocate(requirements, c.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -326,13 +410,19 @@ pub const Renderer = struct {
         return a;
     }
 
-    fn destroyAttachment(r: *Renderer, a: Attachment) void {
+    fn destroyAttachment(r: *Renderer, a: *Attachment) void {
         c.vkDestroyImageView(r.device, a.view, null);
         c.vkDestroyImage(r.device, a.image, null);
         c.vkFreeMemory(r.device, a.memory, null);
+        a.* = .{};
     }
 
-    fn createView(r: *Renderer, image: c.VkImage, format: c.VkFormat, aspect: c.VkImageAspectFlags) !c.VkImageView {
+    fn createView(
+        r: *Renderer,
+        image: c.VkImage,
+        format: c.VkFormat,
+        aspect: c.VkImageAspectFlags,
+    ) !c.VkImageView {
         var view: c.VkImageView = null;
         try check(c.vkCreateImageView(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -344,16 +434,19 @@ pub const Renderer = struct {
         return view;
     }
 
+    /// Clears every slot as it goes, so a rebuild that fails partway leaves only new handles
+    /// or null behind, and deinit never destroys a handle twice.
     fn destroySwapchainResources(r: *Renderer) void {
-        for (0..r.image_count) |i| {
-            c.vkDestroyImageView(r.device, r.views[i], null);
-            c.vkDestroySemaphore(r.device, r.render_finished[i], null);
+        for (&r.images, &r.views, &r.render_finished) |*image, *view, *semaphore| {
+            c.vkDestroyImageView(r.device, view.*, null);
+            c.vkDestroySemaphore(r.device, semaphore.*, null);
+            view.* = null;
+            semaphore.* = null;
+            image.* = null; // Owned by the swapchain.
         }
         r.image_count = 0;
-        r.destroyAttachment(r.msaa);
-        r.destroyAttachment(r.depth);
-        r.msaa = .{};
-        r.depth = .{};
+        r.destroyAttachment(&r.msaa);
+        r.destroyAttachment(&r.depth);
     }
 
     fn recreateSwapchain(r: *Renderer) !void {
@@ -363,9 +456,14 @@ pub const Renderer = struct {
         r.resized = false;
     }
 
-    fn allocate(r: *Renderer, requirements: c.VkMemoryRequirements, props: c.VkMemoryPropertyFlags) !c.VkDeviceMemory {
+    fn allocate(
+        r: *Renderer,
+        requirements: c.VkMemoryRequirements,
+        props: c.VkMemoryPropertyFlags,
+    ) !c.VkDeviceMemory {
         var mem_props: c.VkPhysicalDeviceMemoryProperties = undefined;
         c.vkGetPhysicalDeviceMemoryProperties(r.physical, &mem_props);
+        assert(mem_props.memoryTypeCount <= mem_props.memoryTypes.len);
         for (0..mem_props.memoryTypeCount) |i| {
             const fits = requirements.memoryTypeBits & (@as(u32, 1) << @intCast(i)) != 0;
             if (!fits or mem_props.memoryTypes[i].propertyFlags & props != props) continue;
@@ -391,26 +489,46 @@ pub const Renderer = struct {
     }
 
     fn createPipeline(r: *Renderer) !void {
-        const push_range: c.VkPushConstantRange = .{ .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT, .size = 16 };
+        const push_range: c.VkPushConstantRange = .{
+            .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT,
+            .size = 16,
+        };
+        var layout: c.VkPipelineLayout = null;
         try check(c.vkCreatePipelineLayout(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &push_range,
-        }, null, &r.layout));
+        }, null, &layout));
+        r.layout = layout;
 
         const vert = try r.createShader(&vert_spv);
         defer c.vkDestroyShaderModule(r.device, vert, null);
         const frag = try r.createShader(&frag_spv);
         defer c.vkDestroyShaderModule(r.device, frag, null);
-        const stages = [_]c.VkPipelineShaderStageCreateInfo{
-            .{ .sType = c.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = c.VK_SHADER_STAGE_VERTEX_BIT, .module = vert, .pName = "main" },
-            .{ .sType = c.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = c.VK_SHADER_STAGE_FRAGMENT_BIT, .module = frag, .pName = "main" },
+        const stages = [_]c.VkPipelineShaderStageCreateInfo{ .{
+            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = c.VK_SHADER_STAGE_VERTEX_BIT,
+            .module = vert,
+            .pName = "main",
+        }, .{
+            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = frag,
+            .pName = "main",
+        } };
+        const binding: c.VkVertexInputBindingDescription = .{
+            .stride = @sizeOf(Vertex),
+            .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX,
         };
-        const binding: c.VkVertexInputBindingDescription = .{ .stride = @sizeOf(Vertex), .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX };
-        const attributes = [_]c.VkVertexInputAttributeDescription{
-            .{ .location = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "pos") },
-            .{ .location = 1, .format = c.VK_FORMAT_R32G32B32A32_SFLOAT, .offset = @offsetOf(Vertex, "color") },
-        };
+        const attributes = [_]c.VkVertexInputAttributeDescription{ .{
+            .location = 0,
+            .format = c.VK_FORMAT_R32G32B32_SFLOAT,
+            .offset = @offsetOf(Vertex, "pos"),
+        }, .{
+            .location = 1,
+            .format = c.VK_FORMAT_R32G32B32A32_SFLOAT,
+            .offset = @offsetOf(Vertex, "color"),
+        } };
         const blend: c.VkPipelineColorBlendAttachmentState = .{
             .blendEnable = c.VK_TRUE,
             .srcColorBlendFactor = c.VK_BLEND_FACTOR_SRC_ALPHA,
@@ -419,10 +537,15 @@ pub const Renderer = struct {
             .srcAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE,
             .dstAlphaBlendFactor = c.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             .alphaBlendOp = c.VK_BLEND_OP_ADD,
-            .colorWriteMask = c.VK_COLOR_COMPONENT_R_BIT | c.VK_COLOR_COMPONENT_G_BIT | c.VK_COLOR_COMPONENT_B_BIT | c.VK_COLOR_COMPONENT_A_BIT,
+            .colorWriteMask = c.VK_COLOR_COMPONENT_R_BIT | c.VK_COLOR_COMPONENT_G_BIT |
+                c.VK_COLOR_COMPONENT_B_BIT | c.VK_COLOR_COMPONENT_A_BIT,
         };
-        const dynamic = [_]c.VkDynamicState{ c.VK_DYNAMIC_STATE_VIEWPORT, c.VK_DYNAMIC_STATE_SCISSOR };
+        const dynamic = [_]c.VkDynamicState{
+            c.VK_DYNAMIC_STATE_VIEWPORT,
+            c.VK_DYNAMIC_STATE_SCISSOR,
+        };
         const rendering = r.renderingInfo();
+        var pipeline: c.VkPipeline = null;
         try check(c.vkCreateGraphicsPipelines(r.device, null, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &rendering,
@@ -471,81 +594,181 @@ pub const Renderer = struct {
                 .pDynamicStates = &dynamic,
             },
             .layout = r.layout,
-        }, null, &r.pipeline));
+        }, null, &pipeline));
+        r.pipeline = pipeline;
     }
 
     fn createFrames(r: *Renderer) !void {
+        var pool: c.VkCommandPool = null;
         try check(c.vkCreateCommandPool(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .flags = c.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
             .queueFamilyIndex = r.queue_family,
-        }, null, &r.pool));
-        for (&r.frames) |*f| {
-            try check(c.vkAllocateCommandBuffers(r.device, &.{
-                .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-                .commandPool = r.pool,
-                .level = c.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                .commandBufferCount = 1,
-            }, &f.cmd));
-            try check(c.vkCreateSemaphore(r.device, &.{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }, null, &f.image_available));
-            try check(c.vkCreateFence(r.device, &.{
-                .sType = c.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-                .flags = c.VK_FENCE_CREATE_SIGNALED_BIT,
-            }, null, &f.in_flight));
-
-            // Each frame owns a persistently mapped vertex buffer that the CPU refills.
-            try check(c.vkCreateBuffer(r.device, &.{
-                .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .size = max_vertices * @sizeOf(Vertex),
-                .usage = c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
-            }, null, &f.buffer));
-            var requirements: c.VkMemoryRequirements = undefined;
-            c.vkGetBufferMemoryRequirements(r.device, f.buffer, &requirements);
-            f.memory = try r.allocate(requirements, c.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | c.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            try check(c.vkBindBufferMemory(r.device, f.buffer, f.memory, 0));
-            var ptr: ?*anyopaque = null;
-            try check(c.vkMapMemory(r.device, f.memory, 0, c.VK_WHOLE_SIZE, 0, &ptr));
-            f.mapped = @ptrCast(@alignCast(ptr));
-        }
+        }, null, &pool));
+        r.pool = pool;
+        for (&r.frames) |*f| try r.createFrame(f);
     }
 
-    /// Draws `vertices`, given in world units, scaled to fit `world_size` centered in the window.
-    pub fn draw(r: *Renderer, vertices: []const Vertex, world_size: [2]f32, clear: [4]f32) !void {
+    fn createFrame(r: *Renderer, f: *Frame) !void {
+        // Command buffers are freed with the pool, so a partial frame needs no cleanup here.
+        var cmd: c.VkCommandBuffer = null;
+        try check(c.vkAllocateCommandBuffers(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = r.pool,
+            .level = c.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        }, &cmd));
+        f.cmd = cmd;
+        f.image_available = try createSemaphore(r.device);
+        var fence: c.VkFence = null;
+        try check(c.vkCreateFence(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+            .flags = c.VK_FENCE_CREATE_SIGNALED_BIT,
+        }, null, &fence));
+        f.in_flight = fence;
+
+        // Each frame owns a persistently mapped vertex buffer that the CPU refills.
+        var buffer: c.VkBuffer = null;
+        try check(c.vkCreateBuffer(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = max_vertices * @sizeOf(Vertex),
+            .usage = c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+        }, null, &buffer));
+        f.buffer = buffer;
+        var requirements: c.VkMemoryRequirements = undefined;
+        c.vkGetBufferMemoryRequirements(r.device, f.buffer, &requirements);
+        const host_memory = c.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+            c.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        f.memory = try r.allocate(requirements, host_memory);
+        try check(c.vkBindBufferMemory(r.device, f.buffer, f.memory, 0));
+        var ptr: ?*anyopaque = null;
+        try check(c.vkMapMemory(r.device, f.memory, 0, c.VK_WHOLE_SIZE, 0, &ptr));
+        f.mapped = @ptrCast(@alignCast(ptr));
+    }
+
+    /// Draws `vertices`, given in world units, scaled to fit `world_size` centered in the
+    /// window.
+    pub fn draw(
+        r: *Renderer,
+        vertices: []const Vertex,
+        world_size: [2]f32,
+        clear: [4]f32,
+    ) !void {
+        // Callers fill a buffer of max_vertices, so more would be a programming error.
+        assert(vertices.len <= max_vertices);
         var fb_w: c_int = 0;
         var fb_h: c_int = 0;
         c.glfwGetFramebufferSize(r.window, &fb_w, &fb_h);
         if (fb_w == 0 or fb_h == 0) return; // minimized
-        if (r.resized or fb_w != r.extent.width or fb_h != r.extent.height) try r.recreateSwapchain();
+        const resized = fb_w != r.extent.width or fb_h != r.extent.height;
+        if (r.resized or resized) try r.recreateSwapchain();
 
         const f = &r.frames[r.frame];
         try check(c.vkWaitForFences(r.device, 1, &f.in_flight, c.VK_TRUE, std.math.maxInt(u64)));
-
-        var image_index: u32 = 0;
-        const acquired = c.vkAcquireNextImageKHR(r.device, r.swapchain, std.math.maxInt(u64), f.image_available, null, &image_index);
-        if (acquired == c.VK_ERROR_OUT_OF_DATE_KHR) return r.recreateSwapchain();
-        if (acquired != c.VK_SUBOPTIMAL_KHR) try check(acquired);
+        const image_index = try r.acquire(f) orelse return r.recreateSwapchain();
         try check(c.vkResetFences(r.device, 1, &f.in_flight));
 
-        const count = @min(vertices.len, max_vertices);
-        @memcpy(f.mapped[0..count], vertices[0..count]);
+        @memcpy(f.mapped[0..vertices.len], vertices);
+        const vertex_count: u32 = @intCast(vertices.len);
+        try r.record(f, image_index, vertex_count, world_size, clear);
+        try r.submit(f, image_index);
+        try r.present(image_index);
+        r.frame = (r.frame + 1) % frames_in_flight;
+    }
 
+    /// Returns the acquired swapchain image, or null when the swapchain is out of date.
+    fn acquire(r: *Renderer, f: *const Frame) !?u32 {
+        var image_index: u32 = 0;
+        const acquired = c.vkAcquireNextImageKHR(
+            r.device,
+            r.swapchain,
+            std.math.maxInt(u64),
+            f.image_available,
+            null,
+            &image_index,
+        );
+        if (acquired == c.VK_ERROR_OUT_OF_DATE_KHR) return null;
+        if (acquired != c.VK_SUBOPTIMAL_KHR) try check(acquired);
+        assert(image_index < r.image_count);
+        return image_index;
+    }
+
+    fn record(
+        r: *Renderer,
+        f: *const Frame,
+        image_index: u32,
+        vertex_count: u32,
+        world_size: [2]f32,
+        clear: [4]f32,
+    ) !void {
         const cmd = f.cmd;
         try check(c.vkResetCommandBuffer(cmd, 0));
         try check(c.vkBeginCommandBuffer(cmd, &.{
             .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         }));
+        r.recordToAttachment(cmd, image_index);
+        r.recordBeginRendering(cmd, image_index, clear);
+        r.recordGeometry(cmd, f.buffer, vertex_count, world_size);
+        if (r.panel_ready) c.guiVulkanRenderDrawData(cmd);
+        c.vkCmdEndRendering(cmd);
 
-        const color_stage = c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        const color_write = c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        const depth_stage = c.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | c.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        const to_present = barrier(
+            r.images[image_index],
+            color_stage,
+            color_write,
+            c.VK_PIPELINE_STAGE_2_NONE,
+            0,
+            c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        );
+        c.vkCmdPipelineBarrier2(cmd, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &to_present,
+        });
+        try check(c.vkEndCommandBuffer(cmd));
+    }
+
+    const color_stage = c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const color_write = c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+
+    /// Moves the color, swapchain and depth images into their attachment layouts.
+    fn recordToAttachment(r: *const Renderer, cmd: c.VkCommandBuffer, image_index: u32) void {
+        const depth_stage = c.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+            c.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         const depth_write = c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        var depth_barrier = barrier(r.depth.image, depth_stage, depth_write, depth_stage, depth_write | c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        const depth_access = depth_write | c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        var depth_barrier = barrier(
+            r.depth.image,
+            depth_stage,
+            depth_write,
+            depth_stage,
+            depth_access,
+            c.VK_IMAGE_LAYOUT_UNDEFINED,
+            c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        );
         depth_barrier.subresourceRange.aspectMask = c.VK_IMAGE_ASPECT_DEPTH_BIT;
         const to_attachment = [_]c.VkImageMemoryBarrier2{
-            barrier(r.msaa.image, color_stage, color_write, color_stage, color_write, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
-            barrier(r.images[image_index], color_stage, 0, color_stage, color_write, c.VK_IMAGE_LAYOUT_UNDEFINED, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            barrier(
+                r.msaa.image,
+                color_stage,
+                color_write,
+                color_stage,
+                color_write,
+                c.VK_IMAGE_LAYOUT_UNDEFINED,
+                c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            ),
+            barrier(
+                r.images[image_index],
+                color_stage,
+                0,
+                color_stage,
+                color_write,
+                c.VK_IMAGE_LAYOUT_UNDEFINED,
+                c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            ),
             depth_barrier,
         };
         c.vkCmdPipelineBarrier2(cmd, &.{
@@ -553,7 +776,14 @@ pub const Renderer = struct {
             .imageMemoryBarrierCount = to_attachment.len,
             .pImageMemoryBarriers = &to_attachment,
         });
+    }
 
+    fn recordBeginRendering(
+        r: *const Renderer,
+        cmd: c.VkCommandBuffer,
+        image_index: u32,
+        clear: [4]f32,
+    ) void {
         const msaa = r.samples != c.VK_SAMPLE_COUNT_1_BIT;
         const attachment: c.VkRenderingAttachmentInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -563,7 +793,10 @@ pub const Renderer = struct {
             .resolveImageView = if (msaa) r.views[image_index] else null,
             .resolveImageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = if (msaa) c.VK_ATTACHMENT_STORE_OP_DONT_CARE else c.VK_ATTACHMENT_STORE_OP_STORE,
+            .storeOp = if (msaa)
+                c.VK_ATTACHMENT_STORE_OP_DONT_CARE
+            else
+                c.VK_ATTACHMENT_STORE_OP_STORE,
             .clearValue = .{ .color = .{ .float32 = clear } },
         };
         const depth_attachment: c.VkRenderingAttachmentInfo = .{
@@ -582,39 +815,50 @@ pub const Renderer = struct {
             .pColorAttachments = &attachment,
             .pDepthAttachment = &depth_attachment,
         });
+    }
+
+    /// Fits the world into the framebuffer between letterbox margins and draws the triangles.
+    fn recordGeometry(
+        r: *const Renderer,
+        cmd: c.VkCommandBuffer,
+        buffer: c.VkBuffer,
+        vertex_count: u32,
+        world_size: [2]f32,
+    ) void {
         const w: f32 = @floatFromInt(r.extent.width);
         const h: f32 = @floatFromInt(r.extent.height);
         c.vkCmdSetViewport(cmd, 0, 1, &.{ .width = w, .height = h, .minDepth = 0, .maxDepth = 1 });
         c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, r.pipeline);
 
-        // Fit the world into the framebuffer and convert to clip space (-1..1).
         const scale = @min(w / world_size[0], h / world_size[1]);
+        const fit_w = world_size[0] * scale;
+        const fit_h = world_size[1] * scale;
         // Keep zoomed geometry out of the letterbox margins.
         c.vkCmdSetScissor(cmd, 0, 1, &.{
-            .offset = .{ .x = @intFromFloat((w - world_size[0] * scale) / 2), .y = @intFromFloat((h - world_size[1] * scale) / 2) },
-            .extent = .{ .width = @intFromFloat(@round(world_size[0] * scale)), .height = @intFromFloat(@round(world_size[1] * scale)) },
+            .offset = .{
+                .x = @intFromFloat((w - fit_w) / 2),
+                .y = @intFromFloat((h - fit_h) / 2),
+            },
+            .extent = .{
+                .width = @intFromFloat(@round(fit_w)),
+                .height = @intFromFloat(@round(fit_h)),
+            },
         });
+        // Converts world units to clip space (-1..1).
         const push = [4]f32{
             2 * scale / w,
             2 * scale / h,
-            (w - world_size[0] * scale) / w - 1,
-            (h - world_size[1] * scale) / h - 1,
+            (w - fit_w) / w - 1,
+            (h - fit_h) / h - 1,
         };
-        c.vkCmdPushConstants(cmd, r.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, @sizeOf(@TypeOf(push)), &push);
+        const stage = c.VK_SHADER_STAGE_VERTEX_BIT;
+        c.vkCmdPushConstants(cmd, r.layout, stage, 0, @sizeOf(@TypeOf(push)), &push);
         const offset: c.VkDeviceSize = 0;
-        c.vkCmdBindVertexBuffers(cmd, 0, 1, &f.buffer, &offset);
-        c.vkCmdDraw(cmd, @intCast(count), 1, 0, 0);
-        if (r.panel_ready) c.guiVulkanRenderDrawData(cmd);
-        c.vkCmdEndRendering(cmd);
+        c.vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &offset);
+        c.vkCmdDraw(cmd, vertex_count, 1, 0, 0);
+    }
 
-        const to_present = barrier(r.images[image_index], color_stage, color_write, c.VK_PIPELINE_STAGE_2_NONE, 0, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        c.vkCmdPipelineBarrier2(cmd, &.{
-            .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers = &to_present,
-        });
-        try check(c.vkEndCommandBuffer(cmd));
-
+    fn submit(r: *Renderer, f: *const Frame, image_index: u32) !void {
         const wait_stage: c.VkPipelineStageFlags = c.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         try check(c.vkQueueSubmit(r.queue, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -622,11 +866,13 @@ pub const Renderer = struct {
             .pWaitSemaphores = &f.image_available,
             .pWaitDstStageMask = &wait_stage,
             .commandBufferCount = 1,
-            .pCommandBuffers = &cmd,
+            .pCommandBuffers = &f.cmd,
             .signalSemaphoreCount = 1,
             .pSignalSemaphores = &r.render_finished[image_index],
         }, f.in_flight));
+    }
 
+    fn present(r: *Renderer, image_index: u32) !void {
         const presented = c.vkQueuePresentKHR(r.queue, &.{
             .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
@@ -637,8 +883,9 @@ pub const Renderer = struct {
         });
         if (presented == c.VK_ERROR_OUT_OF_DATE_KHR or presented == c.VK_SUBOPTIMAL_KHR) {
             r.resized = true;
-        } else try check(presented);
-        r.frame = (r.frame + 1) % frames_in_flight;
+        } else {
+            try check(presented);
+        }
     }
 
     fn barrier(
@@ -661,7 +908,11 @@ pub const Renderer = struct {
             .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
             .image = image,
-            .subresourceRange = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 },
+            .subresourceRange = .{
+                .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+                .levelCount = 1,
+                .layerCount = 1,
+            },
         };
     }
 };

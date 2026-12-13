@@ -33,7 +33,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
             }
             var rest = buf[0..@intCast(n)];
             while (rest.len != 0) {
-                const sent = if (i == 0) c.write(1, rest.ptr, rest.len) else c.send(fd, rest.ptr, rest.len, c.MSG.NOSIGNAL);
+                const sent = if (i == 0)
+                    c.write(1, rest.ptr, rest.len)
+                else
+                    c.send(fd, rest.ptr, rest.len, c.MSG.NOSIGNAL);
                 if (sent <= 0) return error.WriteFailed;
                 rest = rest[@intCast(sent)..];
             }

@@ -10,7 +10,11 @@ const count = cols * rows;
 const Heights = [count]f32;
 
 pub fn position(i: usize) Vec2 {
-    return sim.world_min + Vec2{ @floatFromInt(i % cols), @floatFromInt(i / cols) } * sim.splat(step);
+    return sim.world_min + gridCell(i) * sim.splat(step);
+}
+
+fn gridCell(i: usize) Vec2 {
+    return .{ @floatFromInt(i % cols), @floatFromInt(i / cols) };
 }
 
 pub const Terrain = struct {
@@ -59,8 +63,11 @@ pub const Terrain = struct {
                 const i = random.uintLessThan(usize, count);
                 if (heights[i] <= best) continue;
                 const p = position(i);
-                if (@reduce(.Or, @abs(p - (sim.world_min + half)) > half - sim.splat(160))) continue;
-                for (t.hills[0..t.hill_count]) |hill| if (sim.length(p - hill) < 330) continue :candidate;
+                const offset_from_center = @abs(p - (sim.world_min + half));
+                if (@reduce(.Or, offset_from_center > half - sim.splat(160))) continue;
+                for (t.hills[0..t.hill_count]) |hill| {
+                    if (sim.length(p - hill) < 330) continue :candidate;
+                }
                 if (!t.onLand(p, 170)) continue;
                 best = heights[i];
                 summit = p;
@@ -118,7 +125,8 @@ pub const Terrain = struct {
                     const i = ny * cols + nx;
                     if (next[i] != count) continue;
                     next[i] = node.index;
-                    queue.push(alloc, .{ .index = i, .level = @max(heights[i], node.level + 0.015) }) catch unreachable;
+                    const level = @max(heights[i], node.level + 0.015);
+                    queue.push(alloc, .{ .index = i, .level = level }) catch unreachable;
                 }
             }
         }
@@ -153,7 +161,9 @@ pub const Terrain = struct {
                 if (t.water[i] and sim.length(position(i) - p) <= radius) return false;
             }
         }
-        for (t.rivers[0..t.river_count]) |*river| if (river.distanceTo(p) < margin + 12) return false;
+        for (t.rivers[0..t.river_count]) |*river| {
+            if (river.distanceTo(p) < margin + 12) return false;
+        }
         return true;
     }
 };
@@ -173,7 +183,7 @@ fn addRelief(heights: *Heights, random: std.Random, scale: f32, strength: f32) v
     };
     const offset = point(random, sim.splat(0), sim.splat(1));
     for (heights, 0..) |*h, i| {
-        const uv = offset + Vec2{ @floatFromInt(i % cols), @floatFromInt(i / cols) } / sim.splat(scale);
+        const uv = offset + gridCell(i) / sim.splat(scale);
         const x: usize = @intFromFloat(uv[0]);
         const y: usize = @intFromFloat(uv[1]);
         const f = uv - @floor(uv);

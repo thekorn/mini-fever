@@ -1,14 +1,18 @@
 //! Draws the world like a signal board after dark: a quiet navy landscape, a luminous route,
 //! signage-style stations, and trains whose riders stay readable.
 const std = @import("std");
+const builtin = @import("builtin");
 const sim = @import("sim.zig");
 const terrain = @import("terrain.zig");
+const towns = @import("town.zig");
 const economy = @import("economy.zig");
 const font = @import("font.zig");
 const lighting = @import("light.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
+const freight = @import("freight.zig");
+const assert = std.debug.assert;
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
@@ -71,6 +75,39 @@ fn stationName(i: usize) []const u8 {
     return if (i < station_names.len) station_names[i] else "";
 }
 
+const station_name_longest = longest(&station_names);
+
+fn longest(comptime names: []const []const u8) []const u8 {
+    var result: []const u8 = "";
+    for (names) |name| {
+        if (name.len > result.len) result = name;
+    }
+    return result;
+}
+
+/// Formats a figure or message into `buffer`. Every buffer here is sized for the longest text
+/// it holds, so running out of room is a programmer error that safety builds report.
+fn print(buffer: []u8, comptime format: []const u8, args: anytype) []const u8 {
+    return std.mem.print(buffer, format, args) catch unreachable;
+}
+
+/// Room for any number up to a u64 balance.
+const figure_len_max = std.fmt.count("{d}", .{std.math.maxInt(u64)});
+/// Room for any one-part message on the bars, the longest being a shortfall with two figures.
+const message_len_max = 96;
+comptime {
+    const figure = std.math.maxInt(u64);
+    const shortfall = .{ "Track + train", figure, figure };
+    assert(std.fmt.count("{s} costs {d} * Need {d} more", shortfall) <= message_len_max);
+}
+
+const freight_label_longest = labels: {
+    const policies = std.enums.values(freight.Policy);
+    var labels: [policies.len][]const u8 = undefined;
+    for (policies, &labels) |policy, *label| label.* = policy.label();
+    break :labels longest(&labels);
+};
+
 /// Whether releasing the current drag on station `to` builds track.
 fn canEndAt(w: *const sim.World, ui: Ui, from: usize, to: usize) bool {
     if (ui.move_end) return endpoint.cost(w, &w.services[w.selected], from, to) != null;
@@ -96,6 +133,20 @@ const TextStyle = struct {
     halo: bool = false,
 };
 
+/// The small label above a figure on the header.
+const caption_style: TextStyle = .{
+    .size = 7,
+    .color = muted,
+    .tracking = 1.4,
+    .@"align" = .right,
+};
+
+/// A message on the footer and the color that says whether the player can go ahead.
+const Status = struct {
+    text: []const u8,
+    color: Color,
+};
+
 pub const Scene = struct {
     vertices: []Vertex,
     camera: Camera = .{},
@@ -112,29 +163,51 @@ pub const Scene = struct {
         s.z -= 1.0 / 400_000.0;
     }
 
+    /// Whether `count` more vertices fit. A full buffer means the frame outgrew its storage:
+    /// safety builds stop there, and other builds drop the shape so writes stay in bounds.
+    fn reserve(s: *const Scene, count: usize) bool {
+        if (s.len + count <= s.vertices.len) return true;
+        // Not an assert: in unsafe builds an assert would let the compiler drop the check.
+        if (builtin.mode.runtimeSafety()) {
+            std.debug.panic("scene needs more than {d} vertices", .{s.vertices.len});
+        }
+        return false;
+    }
+
     fn triangle(s: *Scene, a: Vec2, b: Vec2, c: Vec2, color: Color) void {
-        if (s.len + 3 > s.vertices.len) return;
+        if (!s.reserve(3)) return;
         for ([_]Vec2{ a, b, c }) |point| {
-            const p = s.camera.project(point);
-            s.vertices[s.len] = .{ .pos = .{ p[0], p[1], s.z }, .color = color };
+            const projected = s.camera.project(point);
+            s.vertices[s.len] = .{ .pos = .{ projected[0], projected[1], s.z }, .color = color };
             s.len += 1;
         }
     }
 
-    fn rawBox(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
+    fn rawBox(
+        s: *Scene,
+        center: Vec2,
+        dir: Vec2,
+        half_len: f32,
+        half_width: f32,
+        color: Color,
+    ) void {
         const along = dir * splat(half_len);
         const across = Vec2{ -dir[1], dir[0] } * splat(half_width);
-        s.triangle(center - along - across, center + along - across, center + along + across, color);
-        s.triangle(center - along - across, center + along + across, center - along + across, color);
+        const back = center - along;
+        const front = center + along;
+        s.triangle(back - across, front - across, front + across, color);
+        s.triangle(back - across, front + across, back + across, color);
     }
 
     fn rawDisc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
-        const n: usize = @intFromFloat(std.math.clamp(@ceil(radius * 1.2) + 6, 8, 64));
-        const step = std.math.tau / @as(f32, @floatFromInt(n));
-        for (0..n) |i| {
-            const a0 = @as(f32, @floatFromInt(i)) * step;
-            const a1 = a0 + step;
-            s.triangle(center, center + Vec2{ @cos(a0), @sin(a0) } * splat(radius), center + Vec2{ @cos(a1), @sin(a1) } * splat(radius), color);
+        const segment_count: usize = @intFromFloat(std.math.clamp(@ceil(radius * 1.2) + 6, 8, 64));
+        const step = std.math.tau / @as(f32, @floatFromInt(segment_count));
+        for (0..segment_count) |segment| {
+            const angle_start = @as(f32, @floatFromInt(segment)) * step;
+            const angle_end = angle_start + step;
+            const rim_start = center + Vec2{ @cos(angle_start), @sin(angle_start) } * splat(radius);
+            const rim_end = center + Vec2{ @cos(angle_end), @sin(angle_end) } * splat(radius);
+            s.triangle(center, rim_start, rim_end, color);
         }
     }
 
@@ -160,7 +233,14 @@ pub const Scene = struct {
         s.rawDisc(center, radius, color);
     }
 
-    pub fn box(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
+    pub fn box(
+        s: *Scene,
+        center: Vec2,
+        dir: Vec2,
+        half_len: f32,
+        half_width: f32,
+        color: Color,
+    ) void {
         s.layer();
         s.rawBox(center, dir, half_len, half_width, color);
     }
@@ -173,7 +253,8 @@ pub const Scene = struct {
 
     /// A rectangle with colors clockwise from the top left.
     pub fn gradient(s: *Scene, min: Vec2, size: Vec2, colors: [4]Color) void {
-        if (s.len + 6 > s.vertices.len) return;
+        // Reserve both triangles up front, so the corner colors below always have six vertices.
+        if (!s.reserve(6)) return;
         const max = min + size;
         const start = s.len;
         s.polygon(&.{ min, .{ max[0], min[1] }, max, .{ min[0], max[1] } }, colors[0]);
@@ -198,7 +279,9 @@ pub const Scene = struct {
                 if (orientation(a, b, c) <= 0) continue;
                 for (points, 0..) |p, j| {
                     if (j == i or j == (i + n - 1) % n or j == (i + 1) % n) continue;
-                    if (orientation(a, b, p) >= 0 and orientation(b, c, p) >= 0 and orientation(c, a, p) >= 0) continue :next;
+                    const inside = orientation(a, b, p) >= 0 and orientation(b, c, p) >= 0 and
+                        orientation(c, a, p) >= 0;
+                    if (inside) continue :next;
                 }
                 s.triangle(a, b, c, color);
                 std.mem.copyForwards(Vec2, points[i .. n - 1], points[i + 1 ..]);
@@ -210,7 +293,15 @@ pub const Scene = struct {
     }
 
     /// A rounded rectangle centered on `center` with its long side along the unit vector `dir`.
-    pub fn roundRect(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, radius: f32, color: Color) void {
+    pub fn roundRect(
+        s: *Scene,
+        center: Vec2,
+        dir: Vec2,
+        half_len: f32,
+        half_width: f32,
+        radius: f32,
+        color: Color,
+    ) void {
         const r = @min(radius, @min(half_len, half_width));
         const across = Vec2{ -dir[1], dir[0] };
         const corners = [4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
@@ -236,8 +327,13 @@ pub const Scene = struct {
             .triangle => {
                 const r = size * 1.25;
                 const dx = r * @sqrt(3.0) / 2;
-                const c = center + Vec2{ 0, r * 0.12 };
-                s.polygon(&.{ c + Vec2{ 0, -r }, c + Vec2{ dx, r / 2 }, c + Vec2{ -dx, r / 2 } }, color);
+                const middle = center + Vec2{ 0, r * 0.12 };
+                const points = [_]Vec2{
+                    middle + Vec2{ 0, -r },
+                    middle + Vec2{ dx, r / 2 },
+                    middle + Vec2{ -dx, r / 2 },
+                };
+                s.polygon(&points, color);
             },
         }
     }
@@ -266,14 +362,16 @@ pub const Scene = struct {
             .center => x - textWidth(str, style) / 2,
             .right => x - textWidth(str, style),
         };
-        for (str) |ch| {
-            const g = font.glyph(ch);
-            for (0..g.count) |k| {
+        for (str) |char| {
+            const glyph = font.glyph(char);
+            for (glyph.strokes[0..glyph.count], glyph.lens[0..glyph.count]) |*stroke, stroke_len| {
                 var points: [font.max_points]Vec2 = undefined;
-                for (g.strokes[k][0..g.lens[k]], 0..) |p, i| points[i] = Vec2{ pen, top } + Vec2{ p[0], p[1] } * splat(scale);
-                s.rawPolyline(points[0..g.lens[k]], width, style.color, true);
+                for (stroke[0..stroke_len], points[0..stroke_len]) |source, *point| {
+                    point.* = Vec2{ pen, top } + Vec2{ source[0], source[1] } * splat(scale);
+                }
+                s.rawPolyline(points[0..stroke_len], width, style.color, true);
             }
-            pen += (font.advance(ch) + style.tracking) * scale;
+            pen += (font.advance(char) + style.tracking) * scale;
         }
     }
 
@@ -300,18 +398,31 @@ pub const Scene = struct {
 
         if (ui.drag_from) |from| {
             // A moved end is redrawn from the stop before it.
-            const origin = if (ui.move_end) endpoint.anchor(&w.services[w.selected], from) orelse from else from;
-            const a = w.stations[origin].pos;
-            const target = if (ui.hover) |h| (if (h != from) w.stations[h].pos else ui.cursor) else ui.cursor;
-            const preview = sim.Route.octilinear(a, target);
-            const valid = if (ui.hover) |h| canEndAt(w, ui, from, h) or h == from else ui.move_end or canStartAt(w, from);
-            s.polyline(preview.slice(), 10, if (valid) fade(line_colors[w.selected], 0.55) else fade(muted, 0.35));
+            const origin = if (ui.move_end)
+                endpoint.anchor(&w.services[w.selected], from) orelse from
+            else
+                from;
+            var target = ui.cursor;
+            if (ui.hover) |hover| {
+                if (hover != from) target = w.stations[hover].pos;
+            }
+            const preview = sim.Route.octilinear(w.stations[origin].pos, target);
+            const valid = if (ui.hover) |hover|
+                canEndAt(w, ui, from, hover) or hover == from
+            else
+                ui.move_end or canStartAt(w, from);
+            const preview_color = if (valid)
+                fade(line_colors[w.selected], 0.55)
+            else
+                fade(muted, 0.35);
+            s.polyline(preview.slice(), 10, preview_color);
         }
 
         // Include boards and labels even when their station is just off screen.
         const margin = Vec2{ 190, 120 } * splat(@max(0.75, camera.zoom));
         for (w.stations[0..w.station_count], 0..) |*st, i| {
-            if (@reduce(.Or, @abs(camera.project(st.pos) - map_center) > map_size * splat(0.5) + margin)) continue;
+            const distance = @abs(camera.project(st.pos) - map_center);
+            if (@reduce(.Or, distance > map_size * splat(0.5) + margin)) continue;
             s.drawStation(w, st, i, ui);
         }
         for (&w.services, line_colors) |*service, color| {
@@ -330,16 +441,24 @@ pub const Scene = struct {
             for (st.transactions) |transaction| {
                 const age = w.elapsed - transaction.time;
                 if (transaction.amount == 0 or age >= 1.2) break;
-                var buf: [24]u8 = undefined;
+                var buffer: [figure_len_max + 1]u8 = undefined;
                 const spent = transaction.amount < 0;
-                const amount = std.mem.print(&buf, "{s}{d}", .{ if (spent) "-" else "+", @abs(transaction.amount) }) catch unreachable;
+                const sign = if (spent) "-" else "+";
+                const amount = print(&buffer, "{s}{d}", .{ sign, @abs(transaction.amount) });
                 const color = fade(if (spent) coral else mint, @min(1, (1.2 - age) / 0.4));
                 const top = @min(next_y, y - age * 78);
-                s.text(amount, x, top, .{ .size = 14, .bold = true, .color = color, .@"align" = .center, .halo = true });
+                s.text(amount, x, top, .{
+                    .size = 14,
+                    .bold = true,
+                    .color = color,
+                    .@"align" = .center,
+                    .halo = true,
+                });
                 next_y = top - 22;
             }
         }
-        s.drawBars(w, ui);
+        s.drawHeader(w, ui);
+        s.drawFooter(w, ui);
     }
 
     // Join edge midpoints around each run of wet corners. Opposite corners form
@@ -353,7 +472,9 @@ pub const Scene = struct {
                 const dry = for (corners, 0..) |corner, k| {
                     if (!land.water[corner]) break k;
                 } else {
-                    s.rawBox(terrain.position(i) + splat(terrain.step / 2), .{ 1, 0 }, terrain.step / 2, terrain.step / 2, sea);
+                    const half_step = terrain.step / 2;
+                    const cell_center = terrain.position(i) + splat(half_step);
+                    s.rawBox(cell_center, .{ 1, 0 }, half_step, half_step, sea);
                     continue;
                 };
                 var polygon_points: [5]Vec2 = undefined;
@@ -362,7 +483,8 @@ pub const Scene = struct {
                     const a = corners[k % 4];
                     const b = corners[(k + 1) % 4];
                     if (land.water[a] != land.water[b]) {
-                        polygon_points[n] = (terrain.position(a) + terrain.position(b)) * splat(0.5);
+                        const shore = (terrain.position(a) + terrain.position(b)) * splat(0.5);
+                        polygon_points[n] = shore;
                         n += 1;
                     }
                     if (land.water[b]) {
@@ -376,7 +498,10 @@ pub const Scene = struct {
                 }
             }
         }
-        for (land.rivers[0..land.river_count], 0..) |*river, i| s.polyline(river.slice(), if (i < 2) 22 else 14, sea);
+        for (land.rivers[0..land.river_count], 0..) |*river, i| {
+            const river_width: f32 = if (i < 2) 22 else 14;
+            s.polyline(river.slice(), river_width, sea);
+        }
     }
 
     fn drawLandscape(s: *Scene, w: *const sim.World) void {
@@ -389,63 +514,52 @@ pub const Scene = struct {
                 var points: [49]Vec2 = undefined;
                 for (&points, 0..) |*p, j| {
                     const a = @as(f32, @floatFromInt(j)) / 48 * std.math.tau;
-                    const r = (16 + @as(f32, @floatFromInt(ring)) * 13) * (1 + 0.13 * @sin(a * 3 + hill[0]) + 0.06 * @cos(a * 5));
+                    const ring_radius = 16 + @as(f32, @floatFromInt(ring)) * 13;
+                    const wobble = 1 + 0.13 * @sin(a * 3 + hill[0]) + 0.06 * @cos(a * 5);
+                    const r = ring_radius * wobble;
                     p.* = hill + Vec2{ @cos(a) * r * 1.5, @sin(a) * r };
                 }
                 s.rawPolyline(&points, 1.3, contour, false);
             }
         }
 
-        // Low town blocks around each station, kept clear of every corridor a line could take.
-        var rng = std.Random.DefaultPrng.init(w.seed);
-        const random = rng.random();
-        const stations = w.stations[0..w.station_count];
-        for (w.stations[0..w.station_count], 0..) |st, i| {
-            const dir: Vec2 = if (i % 2 == 1) .{ std.math.sqrt1_2, std.math.sqrt1_2 } else .{ 1, 0 };
-            const across = Vec2{ -dir[1], dir[0] };
+        // Low town blocks around each station, laid out with the world.
+        std.debug.assert(w.town.station_count == w.station_count);
+        for (0..w.station_count) |i| {
+            const dir = towns.direction(i);
             s.layer();
-            var gx: f32 = -5;
-            while (gx <= 5) : (gx += 1) {
-                var gy: f32 = -5;
-                while (gy <= 5) : (gy += 1) {
-                    const keep = random.float(f32) > 0.4;
-                    const size = Vec2{ 9 + random.float(f32) * 6, 6 + random.float(f32) * 5 };
-                    const shade = blocks[@intFromBool(random.float(f32) > 0.7)];
-                    if (!keep or @sqrt(gx * gx + gy * gy) > 5.2) continue;
-                    const p = st.pos + dir * splat(gx * 19) + across * splat(gy * 16);
-                    const d = p - st.pos;
-                    // Keep the station, its name below, and its platform board above legible.
-                    const under_label = @abs(d[0]) < 90 and d[1] > 0 and d[1] < 50;
-                    const under_board = @abs(d[0]) < 70 and d[1] < 0 and d[1] > -70;
-                    if (sim.length(d) < 40 or under_label or under_board or nearCorridor(stations, p)) continue;
-                    s.rawBox(p, dir, size[0] / 2, size[1] / 2, shade);
-                }
+            for (w.town.stationBlocks(i)) |block| {
+                const shade = blocks[@intFromBool(block.dark)];
+                s.rawBox(block.pos, dir, block.size[0] / 2, block.size[1] / 2, shade);
             }
         }
 
         // Only tessellate visible dots and thin the grid at regional scale.
         s.layer();
-        const lo = @max(sim.world_min, s.camera.unproject(.{ 0, top_bar }));
-        const hi = @min(sim.world_min + sim.world_size, s.camera.unproject(.{ board_size[0], board_size[1] - bottom_bar }));
+        const map_bottom_right = Vec2{ board_size[0], board_size[1] - bottom_bar };
+        const visible_min = @max(sim.world_min, s.camera.unproject(.{ 0, top_bar }));
+        const world_max = sim.world_min + sim.world_size;
+        const visible_max = @min(world_max, s.camera.unproject(map_bottom_right));
         const step: f32 = if (s.camera.zoom < 0.4) 72 else if (s.camera.zoom < 0.75) 48 else 24;
         const radius = @max(1, 0.65 / s.camera.zoom);
         var x = sim.world_min[0] + 12;
-        while (x < hi[0]) : (x += step) {
-            if (x < lo[0]) continue;
+        while (x < visible_max[0]) : (x += step) {
+            if (x < visible_min[0]) continue;
             var y = sim.world_min[1] + 12;
-            while (y < hi[1]) : (y += step) {
-                if (y >= lo[1]) s.rawBox(.{ x, y }, .{ 1, 0 }, radius, radius, grid_dot);
+            while (y < visible_max[1]) : (y += step) {
+                if (y >= visible_min[1]) s.rawBox(.{ x, y }, .{ 1, 0 }, radius, radius, grid_dot);
             }
         }
         const overview = s.camera.zoom < 0.75;
-        if (w.terrain.sound) |sound| s.text("Rill Sound", sound[0], sound[1], .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
-    }
-
-    fn nearCorridor(stations: []const sim.Station, p: Vec2) bool {
-        for (stations, 0..) |a, i| for (stations[i + 1 ..]) |b| {
-            if (sim.Route.octilinear(a.pos, b.pos).distanceTo(p) < 24) return true;
-        };
-        return false;
+        if (w.terrain.sound) |sound| {
+            s.text("Rill Sound", sound[0], sound[1], .{
+                .size = if (overview) 29 else 9,
+                .color = water_text,
+                .tracking = if (overview) 10 else 3.2,
+                .@"align" = .center,
+                .bold = true,
+            });
+        }
     }
 
     fn drawStation(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize, ui: Ui) void {
@@ -504,7 +618,13 @@ pub const Scene = struct {
         }
 
         const name = stationName(i);
-        const label: TextStyle = .{ .size = if (overview) 9 else 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
+        const label: TextStyle = .{
+            .size = if (overview) 9 else 14,
+            .bold = true,
+            .tracking = 0.9,
+            .@"align" = .center,
+            .halo = true,
+        };
         const name_y = if (overview or st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
         s.text(name, st.pos[0], name_y, label);
         if (overview) return;
@@ -514,32 +634,55 @@ pub const Scene = struct {
             if (!network.serves(w, index, i)) continue;
             const chip_y = name_y + 7;
             s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, color);
-            s.text(tag, chip_x, chip_y - 4.5, .{ .size = 9, .color = background, .bold = true, .@"align" = .center });
+            const chip_style: TextStyle = .{
+                .size = 9,
+                .color = background,
+                .bold = true,
+                .@"align" = .center,
+            };
+            s.text(tag, chip_x, chip_y - 4.5, chip_style);
             chip_x += 33;
         }
 
-        var buf: [64]u8 = undefined;
+        var buffer: [message_len_max]u8 = undefined;
         const x = st.pos[0];
         if (!st.shape.city()) {
             const y = st.pos[1] - 106;
             const mine = st.shape == .mine;
-            const e = w.industry;
+            const industry = w.industry;
             const color = if (mine) amber else mint;
             const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
             const half: f32 = if (mine) 112 else 180;
-            const active = if (mine) e.miners > 0 else e.making();
+            const active = if (mine) industry.miners > 0 else industry.making();
             s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half + 1, 32, 7, if (active) color else border);
             s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half, 31, 6, panel);
-            s.text(recipe, x, y, .{ .size = 11, .color = color, .bold = true, .@"align" = .center });
+            const recipe_style: TextStyle = .{
+                .size = 11,
+                .color = color,
+                .bold = true,
+                .@"align" = .center,
+            };
+            s.text(recipe, x, y, recipe_style);
             const stock = if (mine)
-                std.mem.print(&buf, "Mined {d}  /  Stock {d}/{d}", .{ e.mined, e.ore, economy.capacity }) catch unreachable
+                print(&buffer, "Mined {d}  /  Stock {d}/{d}", .{
+                    industry.mined,
+                    industry.ore,
+                    economy.capacity,
+                })
             else
-                std.mem.print(&buf, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{ e.workers, e.factory_ore, e.made, e.goods, economy.capacity }) catch unreachable;
+                print(&buffer, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{
+                    industry.workers,
+                    industry.factory_ore,
+                    industry.made,
+                    industry.goods,
+                    economy.capacity,
+                });
             s.text(stock, x, y + 19, .{ .size = 9, .@"align" = .center });
             if (active) {
                 const duration: f32 = if (mine) economy.mine_seconds else economy.factory_seconds;
-                const elapsed = if (mine) e.mining_time else e.factory_time;
-                const remaining = std.mem.print(&buf, "{d}s", .{@as(u8, @intFromFloat(@ceil(duration - elapsed)))}) catch unreachable;
+                const elapsed = if (mine) industry.mining_time else industry.factory_time;
+                const seconds_left: u8 = @intFromFloat(@ceil(duration - elapsed));
+                const remaining = print(&buffer, "{d}s", .{seconds_left});
                 const action = if (mine) "Mining" else "Making goods";
                 const style: TextStyle = .{ .size = 9, .bold = true, .color = color };
                 const left = x - half + 14;
@@ -551,14 +694,27 @@ pub const Scene = struct {
                 const progress = width * elapsed / duration;
                 s.box(.{ start + progress / 2, y + 40 }, .{ 1, 0 }, progress / 2, 3, color);
             } else {
-                const full = if (mine) e.ore == economy.capacity else e.goods == economy.capacity;
-                const status = if (full) "Stock full" else if (mine or e.workers == 0) "Needs worker" else "Needs ore";
+                const stock_full = if (mine)
+                    industry.ore == economy.capacity
+                else
+                    industry.goods == economy.capacity;
+                const status = if (stock_full)
+                    "Stock full"
+                else if (mine or industry.workers == 0)
+                    "Needs worker"
+                else
+                    "Needs ore";
                 s.text(status, x, y + 36, .{ .size = 9, .color = muted, .@"align" = .center });
             }
             return;
         }
-        const city = std.mem.print(&buf, "Workers out  /  {d} goods in", .{st.goods_received}) catch unreachable;
-        s.text(city, x, st.pos[1] + 56, .{ .size = 8, .color = if (st.goods_received > 0) mint else muted, .@"align" = .center, .halo = true });
+        const city = print(&buffer, "Workers out  /  {d} goods in", .{st.goods_received});
+        s.text(city, x, st.pos[1] + 56, .{
+            .size = 8,
+            .color = if (st.goods_received > 0) mint else muted,
+            .@"align" = .center,
+            .halo = true,
+        });
 
         // Waiting passengers stand on a platform board above the station.
         const n = st.waiting.len;
@@ -643,7 +799,9 @@ pub const Scene = struct {
             s.roundRect(center, .{ 1, 0 }, half + 3, 9, 4, casing);
             var loads = t.wagon.iterator();
             var offset = 8 - half;
-            while (loads.next()) |load| : (offset += 16) s.loadIcon(load, center + Vec2{ offset, 0 });
+            while (loads.next()) |load| : (offset += 16) {
+                s.loadIcon(load, center + Vec2{ offset, 0 });
+            }
         }
     }
 
@@ -652,7 +810,13 @@ pub const Scene = struct {
         for ([_]f32{ 2, 0 }) |dy| {
             const paper = if (dy == 0) white else casing;
             s.box(.{ 36, 13 + dy }, .{ 1, 0 }, 4, 3, if (dy == 0) amber else casing);
-            s.polygon(&.{ .{ 26, 38 + dy }, .{ 46, 38 + dy }, .{ 50, 44 + dy }, .{ 22, 44 + dy } }, paper);
+            const base = [_]Vec2{
+                .{ 26, 38 + dy },
+                .{ 46, 38 + dy },
+                .{ 50, 44 + dy },
+                .{ 22, 44 + dy },
+            };
+            s.polygon(&base, paper);
             s.roundRect(.{ 36, 26 + dy }, .{ 1, 0 }, 14, 12, 8, paper);
             s.roundRect(.{ 36, 34 + dy }, .{ 1, 0 }, 14, 6, 6, if (dy == 0) coral else casing);
             s.box(.{ 36, 31 + dy }, .{ 1, 0 }, 14, 3, if (dy == 0) coral else casing);
@@ -680,12 +844,28 @@ pub const Scene = struct {
                 return l.origin + Vec2{ 1.89 * x - 0.357 * y, 2.1 * y };
             }
 
-            fn strip(l: @This(), top: f32, left: f32, right: f32, bottom: f32, end_left: f32, end_right: f32) void {
-                l.scene.polygon(&.{ l.point(left, top), l.point(right, top), l.point(end_right, bottom), l.point(end_left, bottom) }, l.color);
+            fn strip(
+                l: @This(),
+                top: f32,
+                left: f32,
+                right: f32,
+                bottom: f32,
+                end_left: f32,
+                end_right: f32,
+            ) void {
+                const corners = [_]Vec2{
+                    l.point(left, top),
+                    l.point(right, top),
+                    l.point(end_right, bottom),
+                    l.point(end_left, bottom),
+                };
+                l.scene.polygon(&corners, l.color);
             }
         };
-        for ("MINI FEVER", [_]f32{ 0, 90, 125, 206, 241, 265, 336, 407, 492, 563 }) |ch, x| {
-            const l = Letter{ .scene = s, .origin = .{ 60 + x * 0.21, 17 + dy }, .color = if (dy != 0) casing else if (x < 265) white else coral };
+        const lefts = [_]f32{ 0, 90, 125, 206, 241, 265, 336, 407, 492, 563 };
+        for ("MINI FEVER", lefts) |ch, x| {
+            const color = if (dy != 0) casing else if (x < 265) white else coral;
+            const l = Letter{ .scene = s, .origin = .{ 60 + x * 0.21, 17 + dy }, .color = color };
             switch (ch) {
                 'M' => {
                     l.strip(0, 0, 2.6, 10, 0, 2.6);
@@ -722,139 +902,356 @@ pub const Scene = struct {
         }
     }
 
-    fn drawBars(s: *Scene, w: *const sim.World, ui: Ui) void {
+    /// Header: brand, budget, cargo legend, service clock, and the score.
+    fn drawHeader(s: *Scene, w: *const sim.World, ui: Ui) void {
         const width = board_size[0];
-        const height = board_size[1];
-        var buf: [96]u8 = undefined;
-
-        // Header: brand, service clock, and the score.
         s.box(.{ width / 2, top_bar / 2 }, .{ 1, 0 }, width / 2 + 40, top_bar / 2, panel);
         s.box(.{ width / 2, top_bar }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
         s.drawBrand();
-        s.text("Budget", 310, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
-        const balance = std.mem.print(&buf, "{d}", .{w.balance}) catch unreachable;
-        const balance_size = @min(19, 100 * font.cap_height / font.measure(balance, 1));
-        s.text(balance, 310, 24, .{ .size = balance_size, .bold = true, .color = mint, .tracking = 1, .@"align" = .right });
+        s.drawBudget(w.balance);
+        s.drawCargoLegend(w);
+        s.drawClock(w.elapsed, ui.paused);
+        s.drawScore(w);
+    }
 
-        var total: u32 = 0;
-        for (w.stations[0..w.station_count]) |st| total += st.goods_received;
-        const goods = std.mem.print(&buf, "Goods in cities  {d}", .{total}) catch unreachable;
-        for ([_]economy.Load{ .miner, .ore, .goods }, [_][]const u8{ "Worker", "Ore", goods }, [_]f32{ 395, 501, 580 }) |load, title, x| {
+    fn drawBudget(s: *Scene, balance: u64) void {
+        var buffer: [figure_len_max]u8 = undefined;
+        const figure = print(&buffer, "{d}", .{balance});
+        // A long balance shrinks to stay within 100 units, clear of the cargo legend.
+        const figure_size = @min(19, 100 * font.cap_height / font.measure(figure, 1));
+        s.text("Budget", 310, 11, caption_style);
+        s.text(figure, 310, 24, .{
+            .size = figure_size,
+            .bold = true,
+            .color = mint,
+            .tracking = 1,
+            .@"align" = .right,
+        });
+    }
+
+    /// What the lines carry, ending with the goods delivered to cities so far.
+    fn drawCargoLegend(s: *Scene, w: *const sim.World) void {
+        var goods_total: u32 = 0;
+        for (w.stations[0..w.station_count]) |st| goods_total += st.goods_received;
+        var buffer: [message_len_max]u8 = undefined;
+        const goods = print(&buffer, "Goods in cities  {d}", .{goods_total});
+        const loads = [_]economy.Load{ .miner, .ore, .goods };
+        const titles = [_][]const u8{ "Worker", "Ore", goods };
+        const lefts = [_]f32{ 395, 501, 580 };
+        for (loads, titles, lefts) |load, title, x| {
             s.loadIcon(load, .{ x, 28 });
-            s.text(title, x + 14, 23, .{ .size = 10, .color = if (load == .goods) mint else white, .bold = true });
+            const color = if (load == .goods) mint else white;
+            s.text(title, x + 14, 23, .{ .size = 10, .color = color, .bold = true });
         }
+    }
 
-        const minutes: u32 = (17 * 60 + 42 + @as(u32, @intFromFloat(w.elapsed * 1.8))) % (24 * 60);
-        const clock = std.mem.print(&buf, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 }) catch unreachable;
-        s.disc(.{ 902, 28 }, 4.5, if (ui.paused) amber else mint);
+    /// The service clock opens at 17:42 and runs 1.8 minutes a second; its dot turns amber
+    /// while paused.
+    fn drawClock(s: *Scene, elapsed: f32, paused: bool) void {
+        const day_minutes = 24 * 60;
+        const minutes: u32 = (17 * 60 + 42 + @as(u32, @intFromFloat(elapsed * 1.8))) % day_minutes;
+        var buffer: ["00:00".len]u8 = undefined;
+        const clock = print(&buffer, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 });
+        s.disc(.{ 902, 28 }, 4.5, if (paused) amber else mint);
         const clock_style: TextStyle = .{ .size = 12, .bold = true, .tracking = 0.8 };
         s.text(clock, 914, 22, clock_style);
-        if (ui.paused) s.text("Paused", 914 + textWidth(clock, clock_style) + 12, 23, .{ .size = 10, .color = amber, .bold = true, .tracking = 1.2 });
-
-        const levels = std.mem.print(&buf, "{d}", .{lighting.totalLevels(w.stations[0..w.station_count])}) catch unreachable;
-        s.text("Town levels", 1130, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
-        s.text(levels, 1130, 24, .{ .size = 19, .bold = true, .tracking = 1, .color = amber, .@"align" = .right });
-        const missed = std.mem.print(&buf, "{d}", .{w.missed}) catch unreachable;
-        s.text("Gave up", 1250, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
-        s.text(missed, 1250, 24, .{ .size = 19, .bold = true, .tracking = 1, .color = if (w.missed > 0) amber else muted, .@"align" = .right });
-
-        // Footer: the service, what it is doing, and the controls.
-        const y = height - bottom_bar;
-        s.box(.{ width / 2, height - bottom_bar / 2 }, .{ 1, 0 }, width / 2 + 40, bottom_bar / 2, panel);
-        s.box(.{ width / 2, y }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
-        const mid = y + bottom_bar / 2;
-        const tag = network.labels[w.selected];
-        const other = network.labels[1 - w.selected];
-        const built = w.services[w.selected].line != null;
-        const line_color = line_colors[w.selected];
-        s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) line_color else border);
-        s.text(tag, 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
-        s.text(line_names[w.selected], 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
-        // A line opened beside another has to share one station with it.
-        const opening: []const u8 = if (w.services[1 - w.selected].line == null) "Drag between two stations to open the line" else if (w.selected == 0) "Open T1 between a T2 station and one off T2" else "Open T2 between a T1 station and one off T1";
-        // One small train per slot: filled for each train running, outlined for each free one.
-        for (0..sim.max_trains) |k| {
-            const p = Vec2{ 163 + @as(f32, @floatFromInt(k)) * 22, mid };
-            s.roundRect(p, .{ 1, 0 }, 9, 5.5, 2.5, if (k < w.services[w.selected].train_count) white else border);
-            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.services[w.selected].train_count) line_color else panel);
+        if (paused) {
+            const paused_x = 914 + textWidth(clock, clock_style) + 12;
+            const paused_style: TextStyle = .{
+                .size = 10,
+                .color = amber,
+                .bold = true,
+                .tracking = 1.2,
+            };
+            s.text("Paused", paused_x, 23, paused_style);
         }
+    }
 
-        var status_color = if (built or ui.drag_from != null) white else muted;
-        const status: []const u8 = if (ui.drag_from) |from| blk: {
-            if (ui.move_end) {
-                if (ui.hover) |h| if (endpoint.cost(w, &w.services[w.selected], from, h)) |cost| {
-                    if (cost > w.balance) {
-                        status_color = amber;
-                        break :blk std.mem.print(&buf, "New track costs {d} * Need {d} more", .{ cost, cost - w.balance }) catch unreachable;
-                    }
-                    status_color = mint;
-                    break :blk std.mem.print(&buf, "Release on {s} * {s} ends there for {d}", .{ stationName(h), tag, cost }) catch unreachable;
-                };
-                break :blk std.mem.print(&buf, "Drag to the station that replaces {s}", .{stationName(from)}) catch unreachable;
+    /// Town levels reached and riders who gave up waiting.
+    fn drawScore(s: *Scene, w: *const sim.World) void {
+        const tally: TextStyle = .{ .size = 19, .bold = true, .tracking = 1, .@"align" = .right };
+
+        var levels_buffer: [figure_len_max]u8 = undefined;
+        const levels_total = lighting.totalLevels(w.stations[0..w.station_count]);
+        const levels = print(&levels_buffer, "{d}", .{levels_total});
+        var levels_style = tally;
+        levels_style.color = amber;
+        s.text("Town levels", 1130, 11, caption_style);
+        s.text(levels, 1130, 24, levels_style);
+
+        var missed_buffer: [figure_len_max]u8 = undefined;
+        const missed = print(&missed_buffer, "{d}", .{w.missed});
+        var missed_style = tally;
+        missed_style.color = if (w.missed > 0) amber else muted;
+        s.text("Gave up", 1250, 11, caption_style);
+        s.text(missed, 1250, 24, missed_style);
+    }
+
+    /// Footer: the selected line, its train slots, what it is doing, and the controls.
+    fn drawFooter(s: *Scene, w: *const sim.World, ui: Ui) void {
+        const width = board_size[0];
+        const height = board_size[1];
+        const top = height - bottom_bar;
+        const half_height = bottom_bar / 2;
+        s.box(.{ width / 2, height - half_height }, .{ 1, 0 }, width / 2 + 40, half_height, panel);
+        s.box(.{ width / 2, top }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
+        const middle = top + bottom_bar / 2;
+        s.drawLineBadge(w, middle);
+        s.drawTrainSlots(&w.services[w.selected], line_colors[w.selected], middle);
+        s.drawLineStatus(w, ui, middle);
+        s.drawControls(middle);
+    }
+
+    /// The selected line's tag and name, dimmed until it has track.
+    fn drawLineBadge(s: *Scene, w: *const sim.World, middle: f32) void {
+        const built = w.services[w.selected].line != null;
+        const badge_color = if (built) line_colors[w.selected] else border;
+        s.roundRect(.{ 42, middle }, .{ 1, 0 }, 17, 11, 5, badge_color);
+        s.text(network.labels[w.selected], 42, middle - 5.5, .{
+            .size = 11,
+            .bold = true,
+            .color = if (built) background else muted,
+            .@"align" = .center,
+        });
+        s.text(line_names[w.selected], 72, middle - 5.5, .{
+            .size = 11,
+            .bold = true,
+            .color = if (built) white else muted,
+            .tracking = 0.8,
+        });
+    }
+
+    /// One small train per slot: filled for each train running, outlined for each free one.
+    fn drawTrainSlots(s: *Scene, service: *const sim.Service, color: Color, middle: f32) void {
+        for (0..sim.max_trains) |slot| {
+            const center = Vec2{ 163 + @as(f32, @floatFromInt(slot)) * 22, middle };
+            const used = slot < service.train_count;
+            s.roundRect(center, .{ 1, 0 }, 9, 5.5, 2.5, if (used) white else border);
+            s.roundRect(center, .{ 1, 0 }, 7.5, 4, 1.5, if (used) color else panel);
+        }
+    }
+
+    /// What the selected line is doing; an open line shows its freight setting underneath.
+    fn drawLineStatus(s: *Scene, w: *const sim.World, ui: Ui, middle: f32) void {
+        var status_buffer: [status_len_max]u8 = undefined;
+        const status = lineStatus(w, ui, &status_buffer);
+        const service = &w.services[w.selected];
+        const setting = service.line != null and ui.drag_from == null and ui.rejected_cost == null;
+        const status_top = middle - @as(f32, if (setting) 10 else 4.5);
+        const status_style: TextStyle = .{ .size = 9, .color = status.color, .tracking = 1.1 };
+        s.text(status.text, 232, status_top, status_style);
+        if (setting) {
+            var setting_buffer: [freight_status_len_max]u8 = undefined;
+            const freight_status = freightStatus(service, &setting_buffer);
+            s.text(freight_status, 232, middle + 4, .{ .size = 7, .color = muted, .tracking = 1 });
+        }
+    }
+
+    fn drawControls(s: *Scene, middle: f32) void {
+        const right = board_size[0] - 28;
+        const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
+        var buffer: [message_len_max]u8 = undefined;
+        const controls = print(
+            &buffer,
+            "Tab line * 0 fit map * T add train {d} * Space pause * R restart",
+            .{sim.train_price},
+        );
+        s.text(controls, right, middle - 10, hint);
+        s.text(
+            "Shift-T retires train * Shift-drag moves end * Right-click removes line",
+            right,
+            middle + 3,
+            hint,
+        );
+    }
+
+    /// The message on the footer for the selected line, colored by whether the player can go ahead.
+    fn lineStatus(w: *const sim.World, ui: Ui, buffer: []u8) Status {
+        if (ui.drag_from) |from| {
+            if (ui.move_end) return moveEndStatus(w, ui, from, buffer);
+            return dragStatus(w, ui, from, buffer);
+        }
+        if (ui.rejected_cost) |cost| {
+            const message = print(buffer, "Not enough funds * Cost {d}", .{cost});
+            return .{ .text = message, .color = amber };
+        }
+        const service = &w.services[w.selected];
+        if (service.line) |*line| {
+            return trainStatus(service, line, network.labels[w.selected], buffer);
+        }
+        return .{ .text = openingHint(w), .color = muted };
+    }
+
+    /// What releasing a moved end of the selected line would do.
+    fn moveEndStatus(w: *const sim.World, ui: Ui, from: usize, buffer: []u8) Status {
+        assert(ui.move_end);
+        if (ui.hover) |hover| {
+            if (endpoint.cost(w, &w.services[w.selected], from, hover)) |cost| {
+                if (cost > w.balance) {
+                    const message = print(buffer, "New track costs {d} * Need {d} more", .{
+                        cost,
+                        cost - w.balance,
+                    });
+                    return .{ .text = message, .color = amber };
+                }
+                const message = print(buffer, "Release on {s} * {s} ends there for {d}", .{
+                    stationName(hover),
+                    network.labels[w.selected],
+                    cost,
+                });
+                return .{ .text = message, .color = mint };
             }
-            if (ui.hover) |h| if (w.canConnect(from, h)) {
-                const cost = w.connectionCost(from, h);
+        }
+        const replaced = stationName(from);
+        const message = print(buffer, "Drag to the station that replaces {s}", .{replaced});
+        return .{ .text = message, .color = white };
+    }
+
+    /// What releasing a drag that opens or extends the selected line would do.
+    fn dragStatus(w: *const sim.World, ui: Ui, from: usize, buffer: []u8) Status {
+        assert(!ui.move_end);
+        const tag = network.labels[w.selected];
+        const built = w.services[w.selected].line != null;
+        if (ui.hover) |hover| {
+            if (w.canConnect(from, hover)) {
+                const cost = w.connectionCost(from, hover);
                 const purchase = if (built) "Track" else "Track + train";
                 if (cost > w.balance) {
-                    status_color = amber;
-                    break :blk std.mem.print(&buf, "{s} costs {d} * Need {d} more", .{ purchase, cost, cost - w.balance }) catch unreachable;
+                    const message = print(buffer, "{s} costs {d} * Need {d} more", .{
+                        purchase,
+                        cost,
+                        cost - w.balance,
+                    });
+                    return .{ .text = message, .color = amber };
                 }
-                status_color = mint;
-                break :blk std.mem.print(&buf, "Release on {s} * {s} costs {d}", .{ stationName(h), purchase, cost }) catch unreachable;
-            };
-            if (!built) break :blk opening;
-            if (!canStartAt(w, from)) break :blk std.mem.print(&buf, "Extend {s} from a station at either end", .{tag}) catch unreachable;
-            break :blk std.mem.print(&buf, "Drag to a station off {s} and {s} to extend {s}", .{ tag, other, tag }) catch unreachable;
-        } else if (ui.rejected_cost) |cost| blk: {
-            status_color = amber;
-            break :blk std.mem.print(&buf, "Not enough funds * Cost {d}", .{cost}) catch unreachable;
-        } else if (w.services[w.selected].line) |line| blk: {
-            // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
-            var out: std.Io.Writer = .fixed(&buf);
-            if (w.services[w.selected].train_count == 0) {
-                status_color = muted;
-                break :blk std.mem.print(&buf, "No trains on {s} * T adds one for {d}", .{ tag, sim.train_price }) catch unreachable;
+                const message = print(buffer, "Release on {s} * {s} costs {d}", .{
+                    stationName(hover),
+                    purchase,
+                    cost,
+                });
+                return .{ .text = message, .color = mint };
             }
-            // Trains waiting for their running cost are counted together at the end.
-            const count = w.services[w.selected].train_count;
-            var unpaid: usize = 0;
-            for (w.trainSlice()) |t| {
-                if (t.cost.parked()) {
-                    unpaid += 1;
-                    continue;
-                }
-                const verb = if (t.moving) "To" else if (count == 1) "Boarding at" else "At";
-                const sep = if (out.end > 0) " * " else "";
-                out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
-            }
-            if (count == 1 and unpaid == 0) out.writeAll(" aboard") catch {};
-            if (unpaid > 0) {
-                status_color = amber;
-                const sep = if (out.end > 0) " * " else "";
-                out.print("{s}{d} waiting for funds * Need {d} each", .{ sep, unpaid, operating.per_minute }) catch {};
-            }
-            break :blk out.buffered();
-        } else opening;
-        // An open line shows its freight setting under what its trains are doing.
-        const setting = built and ui.drag_from == null and ui.rejected_cost == null;
-        s.text(status, 232, mid - @as(f32, if (setting) 10 else 4.5), .{ .size = 9, .color = status_color, .tracking = 1.1 });
-        if (setting) {
-            const service = &w.services[w.selected];
-            var out: std.Io.Writer = .fixed(&buf);
-            out.print("F freight * {s}", .{service.freight.label()}) catch {};
-            var holding: usize = 0;
-            for (service.trainSlice()) |t| {
-                if (t.holding_for == null) continue;
-                holding += 1;
-                if (holding == 1) out.print(" * Holding at {s}", .{stationName(service.line.?.stops[t.stop])}) catch {};
-            }
-            if (holding > 1) out.print(" + {d} more", .{holding - 1}) catch {};
-            if (holding == 0 and service.train_count > 0) out.print(" * Trains cost {d} a minute", .{service.train_count * operating.per_minute}) catch {};
-            s.text(out.buffered(), 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }
-        const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
-        const controls = std.mem.print(&buf, "Tab line * 0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
-        s.text(controls, width - 28, mid - 10, hint);
-        s.text("Shift-T retires train * Shift-drag moves end * Right-click removes line", width - 28, mid + 3, hint);
+        if (!built) return .{ .text = openingHint(w), .color = white };
+        if (!canStartAt(w, from)) {
+            const message = print(buffer, "Extend {s} from a station at either end", .{tag});
+            return .{ .text = message, .color = white };
+        }
+        const other = network.labels[1 - w.selected];
+        const message = print(buffer, "Drag to a station off {s} and {s} to extend {s}", .{
+            tag,
+            other,
+            tag,
+        });
+        return .{ .text = message, .color = white };
     }
+
+    /// How to open the selected line. A line opened beside another has to share one station
+    /// with it.
+    fn openingHint(w: *const sim.World) []const u8 {
+        if (w.services[1 - w.selected].line == null) {
+            return "Drag between two stations to open the line";
+        }
+        if (w.selected == 0) return "Open T1 between a T2 station and one off T2";
+        return "Open T2 between a T1 station and one off T1";
+    }
+
+    /// The longest train status: every train named in full, then the count waiting for funds.
+    const train_status_len_max = sim.max_trains * std.fmt.count(" * {s} {s} {d}/{d}", .{
+        "Boarding at",
+        station_name_longest,
+        sim.train_capacity,
+        sim.train_capacity,
+    }) + " aboard".len + std.fmt.count(" * {d} waiting for funds * Need {d} each", .{
+        sim.max_trains,
+        operating.per_minute,
+    });
+
+    /// One part per train, such as "To Millbank 3/6 * At Highmoor 2/6". Trains waiting for
+    /// their running cost are counted together at the end.
+    fn trainStatus(
+        service: *const sim.Service,
+        line: *const sim.Line,
+        tag: []const u8,
+        buffer: []u8,
+    ) Status {
+        if (service.train_count == 0) {
+            const message = print(buffer, "No trains on {s} * T adds one for {d}", .{
+                tag,
+                sim.train_price,
+            });
+            return .{ .text = message, .color = muted };
+        }
+        assert(buffer.len >= train_status_len_max);
+        var out: std.Io.Writer = .fixed(buffer);
+        var unpaid: usize = 0;
+        for (service.trainSlice()) |t| {
+            if (t.cost.parked()) {
+                unpaid += 1;
+                continue;
+            }
+            const verb = if (t.moving)
+                "To"
+            else if (service.train_count == 1)
+                "Boarding at"
+            else
+                "At";
+            const separator = if (out.end > 0) " * " else "";
+            out.print("{s}{s} {s} {d}/{d}", .{
+                separator,
+                verb,
+                stationName(line.stops[t.stop]),
+                t.riders.len,
+                sim.train_capacity,
+            }) catch unreachable;
+        }
+        if (unpaid == 0) {
+            if (service.train_count == 1) out.writeAll(" aboard") catch unreachable;
+            return .{ .text = out.buffered(), .color = white };
+        }
+        const separator = if (out.end > 0) " * " else "";
+        out.print("{s}{d} waiting for funds * Need {d} each", .{
+            separator,
+            unpaid,
+            operating.per_minute,
+        }) catch unreachable;
+        return .{ .text = out.buffered(), .color = amber };
+    }
+
+    /// The longest freight line: the longest setting, then a train holding for a load or the
+    /// running cost of a full fleet, whichever is longer.
+    const freight_status_len_max = std.fmt.count("F freight * {s}", .{freight_label_longest}) +
+        @max(
+            std.fmt.count(" * Holding at {s} + {d} more", .{
+                station_name_longest,
+                sim.max_trains,
+            }),
+            std.fmt.count(" * Trains cost {d} a minute", .{sim.max_trains * operating.per_minute}),
+        );
+
+    /// The line's freight setting, then where a train holds for a load, or else what the
+    /// line's trains cost to run.
+    fn freightStatus(service: *const sim.Service, buffer: []u8) []const u8 {
+        assert(buffer.len >= freight_status_len_max);
+        const line = &service.line.?;
+        var out: std.Io.Writer = .fixed(buffer);
+        out.print("F freight * {s}", .{service.freight.label()}) catch unreachable;
+        var holding: usize = 0;
+        for (service.trainSlice()) |t| {
+            if (t.holding_for == null) continue;
+            holding += 1;
+            if (holding == 1) {
+                const stop = stationName(line.stops[t.stop]);
+                out.print(" * Holding at {s}", .{stop}) catch unreachable;
+            }
+        }
+        if (holding > 1) out.print(" + {d} more", .{holding - 1}) catch unreachable;
+        if (holding == 0 and service.train_count > 0) {
+            const cost = service.train_count * operating.per_minute;
+            out.print(" * Trains cost {d} a minute", .{cost}) catch unreachable;
+        }
+        return out.buffered();
+    }
+
+    const status_len_max = @max(message_len_max, train_status_len_max);
 };

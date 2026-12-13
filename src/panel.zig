@@ -28,7 +28,18 @@ pub fn init(r: *const Renderer, frames: u32, rendering: c.VkPipelineRenderingCre
     // Install after the game's callbacks so the backend chains to them.
     if (!c.guiGlfwInit(r.window, true)) return error.PanelInitFailed;
     errdefer c.guiGlfwShutdown();
-    if (!c.guiVulkanInit(c.VK_API_VERSION_1_3, r.instance, r.physical, r.device, r.queue_family, r.queue, frames, r.samples, &rendering)) return error.PanelInitFailed;
+    const vulkan_ready = c.guiVulkanInit(
+        c.VK_API_VERSION_1_3,
+        r.instance,
+        r.physical,
+        r.device,
+        r.queue_family,
+        r.queue,
+        frames,
+        r.samples,
+        &rendering,
+    );
+    if (!vulkan_ready) return error.PanelInitFailed;
 }
 
 pub fn deinit() void {
@@ -47,7 +58,8 @@ pub fn frame(header_bottom: f32, world: *World, music: *Music) bool {
     if (c.guiBegin("Developer", true, true)) {
         // ImGui averages GLFW frame times even while simulation time is paused.
         var buf: [64]u8 = undefined;
-        const fps = std.mem.printSentinel(&buf, "{d:.1} FPS", .{c.guiFramerate()}, 0) catch unreachable;
+        const framerate = c.guiFramerate();
+        const fps = std.mem.printSentinel(&buf, "{d:.1} FPS", .{framerate}, 0) catch unreachable;
         c.guiAlignTextToFramePadding();
         c.guiTextColored(.{ .r = 114, .g = 230, .b = 198, .a = 255 }, fps);
         c.guiSameLine(108);
