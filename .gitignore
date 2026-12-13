@@ -1,0 +1,9 @@
+# devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv
+
+# zig
+.zig-cache/
+zig-out/
