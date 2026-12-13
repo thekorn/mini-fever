@@ -16,6 +16,19 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    const web = b.step("web", "Build the browser game in zig-out/web");
+    const wasm = b.addExecutable(.{
+        .name = "mini-fever",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/web.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    web.dependOn(&b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+
     // GLFW, Vulkan and SDL3 headers, translated to a Zig module named "c".
     const c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
