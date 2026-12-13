@@ -376,6 +376,14 @@ pub const Service = struct {
         return s.trains[0..s.train_count];
     }
 
+    /// Trains not parked for their running cost. Parked trains stay owned and on the line.
+    pub fn runningCount(s: *const Service) usize {
+        var running: usize = 0;
+        for (s.trainSlice()) |*t| running += @intFromBool(!t.cost.parked());
+        assert(running <= s.train_count);
+        return running;
+    }
+
     fn assertValid(s: *const Service) void {
         assert(s.train_count <= max_trains);
         if (s.line) |*line| {
@@ -749,13 +757,19 @@ pub const World = struct {
     }
 
     /// At either end of the line, a train waits until the train ahead of it on the round trip
-    /// has a fair share of the trip's lead, so trains spread out instead of bunching.
+    /// has a fair share of the trip's lead, so trains spread out instead of bunching. Only
+    /// running trains share the trip, so a parked train neither holds others up nor narrows
+    /// the gap they keep.
     fn holdsForHeadway(s: *const Service, own: usize) bool {
         const line = &s.line.?;
         const t = &s.trains[own];
+        // Callers settle the running cost first, so this train is running.
+        assert(!t.cost.parked());
         if (t.stop != 0 and t.stop != line.len - 1) return false;
+        const running = s.runningCount();
+        assert(running >= 1);
         const round_trip = 2 * line.route.totalLength();
-        const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(s.train_count));
+        const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(running));
         for (s.trainSlice(), 0..) |*other, i| {
             if (i == own) continue;
             // A train waiting for its running cost holds nobody else up.

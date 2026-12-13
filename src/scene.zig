@@ -1175,7 +1175,7 @@ pub const Scene = struct {
         });
     }
 
-    /// One small train per slot: filled for each train running, outlined for each free one.
+    /// Parked trains still occupy a slot, even though they add nothing to the running cost.
     fn drawTrainSlots(s: *Scene, service: *const sim.Service, color: Color, middle: f32) void {
         for (0..sim.max_trains) |slot| {
             const center = Vec2{ 163 + @as(f32, @floatFromInt(slot)) * 22, middle };
@@ -1189,15 +1189,14 @@ pub const Scene = struct {
     fn drawLineStatus(s: *Scene, w: *const sim.World, ui: Ui, middle: f32) void {
         var status_buffer: [status_len_max]u8 = undefined;
         const status = lineStatus(w, ui, &status_buffer);
-        const service = &w.services[w.selected];
-        const running = service.train_count > 0 and ui.drag_from == null and
-            ui.rejected_cost == null;
-        const status_top = middle - @as(f32, if (running) 10 else 4.5);
+        const running = w.services[w.selected].runningCount();
+        const show_cost = running > 0 and ui.drag_from == null and ui.rejected_cost == null;
+        const status_top = middle - @as(f32, if (show_cost) 10 else 4.5);
         const status_style: TextStyle = .{ .size = 9, .color = status.color, .tracking = 1.1 };
         s.text(status.text, 232, status_top, status_style);
-        if (running) {
+        if (show_cost) {
             var cost_buffer: [message_len_max]u8 = undefined;
-            const cost = service.train_count * operating.per_minute;
+            const cost = running * operating.per_minute;
             const cost_status = print(&cost_buffer, "Trains cost {d} a minute", .{cost});
             s.text(cost_status, 232, middle + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }

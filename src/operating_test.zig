@@ -164,6 +164,38 @@ test "a parked train at the mine loads no ore until it is paid" {
     try std.testing.expectEqual(0, w.industry.ore);
 }
 
+test "trains space out by the running fleet while others wait for funds" {
+    // Two trains start at the mine. Parking the third at the factory used to let the second
+    // leave with 222 units of lead, short of the 300 needed for two running trains.
+    var w: sim.World = undefined;
+    w.init(42);
+    w.addBudget();
+    try std.testing.expect(w.connect(3, 4));
+    try std.testing.expect(w.addTrain());
+    try std.testing.expect(w.addTrain());
+    const s = &w.services[0];
+    s.trains[1].cost.seconds = 60;
+    w.balance = 0;
+    for (0..10 * 60) |_| {
+        w.update(1.0 / 60.0);
+        if (s.trains[2].moving) break;
+    }
+    try std.testing.expect(s.trains[2].moving);
+    try std.testing.expect(s.trains[1].cost.parked());
+    try std.testing.expectEqual(2, s.runningCount());
+    const line = &s.line.?;
+    const lead = sim.World.cyclePosition(line, &s.trains[0]) -
+        sim.World.cyclePosition(line, &s.trains[2]);
+    try std.testing.expect(lead >= line.route.totalLength() * sim.headway_share);
+
+    for (0..80 * 60) |_| w.update(1.0 / 60.0);
+    try std.testing.expectEqual(0, s.runningCount());
+    w.balance = sim.max_trains * operating.per_minute;
+    w.update(1.0 / 60.0);
+    try std.testing.expectEqual(0, w.balance);
+    try std.testing.expectEqual(3, s.runningCount());
+}
+
 test "the README opening buys a full fleet without parking for ten minutes" {
     for (1..31) |seed| {
         var w: sim.World = undefined;

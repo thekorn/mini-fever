@@ -16,13 +16,10 @@ pub fn serves(w: *const sim.World, service: usize, station: usize) bool {
 /// A fully parked line attracts no new riders or transfers until a train is paid.
 pub fn carrier(w: *const sim.World, service: usize) ?*const sim.Line {
     const s = &w.services[service];
-    for (s.trainSlice()) |*train| {
-        if (train.cost.parked()) continue;
-        // Removing a line removes its trains.
-        std.debug.assert(s.line != null);
-        return &s.line.?;
-    }
-    return null;
+    if (s.runningCount() == 0) return null;
+    // Removing a line removes its trains.
+    std.debug.assert(s.line != null);
+    return &s.line.?;
 }
 
 /// Whether a running train calls at `station`, so its town sends riders and stays lit.
