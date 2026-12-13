@@ -36,9 +36,9 @@ const State = struct {
     }
 };
 
-const Action = enum { pause, @"resume", add_budget, set_volume, mute, unmute };
+const Action = enum { start, pause, @"resume", add_budget, set_volume, mute, unmute };
 
-fn command(line: []const u8, world: *World, paused: *bool, playing: bool, music: *Music) !Action {
+fn command(line: []const u8, world: *World, paused: *bool, playing: *bool, music: *Music) !Action {
     var storage: [1024]u8 = undefined;
     var scratch = std.heap.FixedBufferAllocator.init(&storage);
     const request = std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), line, .{}) catch return error.InvalidRequest;
@@ -55,12 +55,13 @@ fn command(line: []const u8, world: *World, paused: *bool, playing: bool, music:
             music.volume = @intCast(value.integer);
         },
         .mute, .unmute => music.muted = action == .mute,
+        .start => playing.* = true,
         .pause, .@"resume" => {
-            if (!playing) return error.StartGameFirst;
+            if (!playing.*) return error.StartGameFirst;
             paused.* = action == .pause;
         },
         .add_budget => {
-            if (!playing) return error.StartGameFirst;
+            if (!playing.*) return error.StartGameFirst;
             world.addBudget();
         },
     }
@@ -97,7 +98,7 @@ pub const Server = struct {
         _ = c.rmdir(&self.dir);
     }
 
-    pub fn poll(self: *Server, world: *World, paused: *bool, playing: bool, music: *Music) void {
+    pub fn poll(self: *Server, world: *World, paused: *bool, playing: *bool, music: *Music) void {
         const fd = c.accept(self.listener, null, null);
         if (fd >= 0) {
             if (self.client) |old| _ = c.close(old.fd);
@@ -138,8 +139,8 @@ const Client = struct {
     }
 
     // At most one command and one send per frame. A full queue drops the peer.
-    fn tick(self: *Client, world: *World, paused: *bool, playing: bool, music: *Music) !void {
-        try self.observe(world, paused.*, playing, music.*);
+    fn tick(self: *Client, world: *World, paused: *bool, playing: *bool, music: *Music) !void {
+        try self.observe(world, paused.*, playing.*, music.*);
         if (std.mem.findScalar(u8, self.input[0..self.used], '\n') == null) {
             if (self.used == self.input.len) return error.LineTooLong;
             const space = self.input[self.used..];
@@ -151,7 +152,7 @@ const Client = struct {
         if (std.mem.findScalar(u8, self.input[0..self.used], '\n')) |end| {
             if (command(self.input[0..end], world, paused, playing, music)) |action| {
                 try self.queue(.{ .ok = action });
-                try self.observe(world, paused.*, playing, music.*);
+                try self.observe(world, paused.*, playing.*, music.*);
             } else |err| try self.queue(.{ .@"error" = @errorName(err) });
             @memmove(self.input[0 .. self.used - end - 1], self.input[end + 1 .. self.used]);
             self.used -= end + 1;
@@ -170,33 +171,38 @@ test "debug commands respect Start Game, reject extra fields and top up while pa
     var world = World.init(42);
     const initial = world.balance;
     var paused = true;
+    var playing = false;
     var music = Music{};
     const play = "{\"command\":\"resume\"}";
-    try std.testing.expectError(error.StartGameFirst, command(play, &world, &paused, false, &music));
-    try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"add_budget\",\"amount\":99}", &world, &paused, true, &music));
-    try std.testing.expectError(error.UnknownCommand, command("{\"command\":\"start\"}", &world, &paused, true, &music));
-    try std.testing.expectEqual(Action.add_budget, try command("{\"command\":\"add_budget\"}", &world, &paused, true, &music));
+    try std.testing.expectError(error.StartGameFirst, command(play, &world, &paused, &playing, &music));
+    try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"start\",\"seed\":1}", &world, &paused, &playing, &music));
+    try std.testing.expect(!playing);
+    try std.testing.expectEqual(Action.start, try command("{\"command\":\"start\"}", &world, &paused, &playing, &music));
+    try std.testing.expect(playing);
+    try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"add_budget\",\"amount\":99}", &world, &paused, &playing, &music));
+    try std.testing.expectEqual(Action.add_budget, try command("{\"command\":\"add_budget\"}", &world, &paused, &playing, &music));
     try std.testing.expectEqual(initial + 1000, world.balance);
     try std.testing.expect(paused);
-    try std.testing.expectEqual(Action.@"resume", try command(play, &world, &paused, true, &music));
+    try std.testing.expectEqual(Action.@"resume", try command(play, &world, &paused, &playing, &music));
     try std.testing.expect(!paused);
 }
 
 test "music commands work on the title screen and preserve volume while muted" {
     var world = World.init(42);
     var paused = false;
+    var playing = false;
     var music = Music{};
-    try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"mute\",\"value\":null}", &world, &paused, false, &music));
-    _ = try command("{\"command\":\"mute\"}", &world, &paused, false, &music);
-    _ = try command("{\"command\":\"set_volume\",\"value\":37}", &world, &paused, false, &music);
+    try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"mute\",\"value\":null}", &world, &paused, &playing, &music));
+    _ = try command("{\"command\":\"mute\"}", &world, &paused, &playing, &music);
+    _ = try command("{\"command\":\"set_volume\",\"value\":37}", &world, &paused, &playing, &music);
     try std.testing.expectEqual(0, music.gain());
     const snapshot = State.capture(&world, paused, true, music);
     try std.testing.expect(snapshot.muted);
     try std.testing.expectEqual(37, snapshot.volume);
     inline for (.{ "-1", "101", "2.5", "true", "\"42\"" }) |bad| {
-        try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"set_volume\",\"value\":" ++ bad ++ "}", &world, &paused, true, &music));
+        try std.testing.expectError(error.InvalidRequest, command("{\"command\":\"set_volume\",\"value\":" ++ bad ++ "}", &world, &paused, &playing, &music));
     }
-    _ = try command("{\"command\":\"unmute\"}", &world, &paused, true, &music);
+    _ = try command("{\"command\":\"unmute\"}", &world, &paused, &playing, &music);
     try std.testing.expectEqual(37, music.gain());
 }
 
@@ -209,10 +215,11 @@ test "debug stream sends a snapshot before applying a split command" {
     try std.testing.expectEqual(0, c.connect(fd, @ptrCast(&server.addr), @sizeOf(c.sockaddr.un)));
     var world = World.init(42);
     var paused = false;
+    var playing = true;
     var music = Music{};
     for ([_][]const u8{ "{\"command\":\"pa", "use\"}\n" }, 0..) |part, i| {
         try std.testing.expect(c.send(fd, part.ptr, part.len, c.MSG.NOSIGNAL) == part.len);
-        server.poll(&world, &paused, true, &music);
+        server.poll(&world, &paused, &playing, &music);
         try std.testing.expectEqual(i == 1, paused);
         var buf: [1024]u8 = undefined;
         const n = c.recv(fd, &buf, buf.len, c.MSG.DONTWAIT);

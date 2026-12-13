@@ -98,7 +98,7 @@ The snapshot and change events include `volume` (an integer from 0 to 100) and `
 {"command":"unmute"}
 ```
 
-This restores playback at 35%. Once the game has started, you can also control the simulation:
+This restores playback at 35%. `{"command":"start"}` leaves the title screen, like the Start Game button. Once the game has started, you can also control the simulation:
 
 ```json
 {"command":"pause"}
