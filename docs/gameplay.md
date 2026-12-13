@@ -37,7 +37,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Press Shift+T to retire the selected line's newest train. Its running cost stops and its riders give up. There is no refund. You can still extend or move the track after retiring the last train. Press T to restore service.
 - Right-click a line to remove it, or press Backspace to remove the selected one. Backspace also cancels any track you're dragging. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
 - Space pauses or resumes, R starts a new game, and Esc quits. If you restart while paused, the new game stays paused.
-- Music starts at 25% on the native title screen or when you choose **Start Game** in the browser. It continues while paused. In the native Developer panel, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
+- Music starts at 25% on the title screen and continues while paused. Some browsers wait for you to click, tap or press a key first. In the native Developer panel, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.
 
 ## Town growth and crowding

@@ -59,8 +59,19 @@ async function startMusic(game) {
     if (!window.AudioContext) return;
     const audio = new AudioContext();
     try {
-        // Unlock during the Start Game gesture, before composing the score.
-        await audio.resume();
+        // Browsers that block autoplay leave the context suspended until a gesture.
+        if (audio.state === 'suspended') {
+            const gestures = new AbortController();
+            const resume = () => audio.resume().catch(error => console.warn('Music blocked:', error));
+            for (const event of ['pointerup', 'keydown', 'click']) {
+                window.addEventListener(event, resume, { capture: true, signal: gestures.signal });
+            }
+            audio.onstatechange = () => {
+                if (audio.state === 'suspended') return;
+                gestures.abort();
+                audio.onstatechange = null;
+            };
+        }
         const frames = game.musicFrames();
         const buffer = audio.createBuffer(2, frames, game.musicRate());
         const samples = new Float32Array(game.memory.buffer, game.composeMusic(), frames * 2);
@@ -100,7 +111,6 @@ function showTitle(game, draw) {
         start.remove();
         canvas.classList.remove('title');
         canvas.removeAttribute('aria-hidden');
-        startMusic(game).catch(error => console.warn('Music unavailable:', error));
         play(game, draw);
     }
     function frame(now) {
@@ -139,6 +149,7 @@ function showTitle(game, draw) {
     frame(performance.now());
     start.hidden = false;
     window.addEventListener('resize', resize);
+    startMusic(game).catch(error => console.warn('Music unavailable:', error));
 }
 
 function play(game, draw) {
