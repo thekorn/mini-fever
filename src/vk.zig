@@ -211,9 +211,14 @@ pub const Renderer = struct {
         var formats: [32]c.VkSurfaceFormatKHR = undefined;
         var format_count: u32 = formats.len;
         _ = c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &format_count, &formats);
+        // Other color spaces (MoltenVK lists extended and HDR ones) need VK_EXT_swapchain_colorspace.
         var chosen = formats[0];
         for (formats[0..format_count]) |f| {
-            if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM or f.format == c.VK_FORMAT_R8G8B8A8_UNORM) chosen = f;
+            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
+            if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM or f.format == c.VK_FORMAT_R8G8B8A8_UNORM) {
+                chosen = f;
+                break;
+            }
         }
         r.format = chosen.format;
 
