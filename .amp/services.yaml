@@ -1,0 +1,6 @@
+services:
+  mini-web:
+    command: devenv shell -- zig build web && exec python3 -m http.server "$PORT" --directory zig-out/web
+    health: /mini-fever.wasm
+    portal:
+      title: Mini Fever
