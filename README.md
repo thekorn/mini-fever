@@ -77,6 +77,28 @@ The header counts delivered passengers and, in amber, passengers who gave up bec
 
 `zig build test` runs the simulation tests, which need no GPU or display.
 
+### Live debugging on Linux and macOS
+
+In the dev shell, run `MINI_FEVER_DEBUG=1 zig build run`. Copy the path printed after `Debug socket:` into a second terminal. For example:
+
+```sh
+./zig-out/bin/mini-fever-debug /tmp/mini-fever.9lwe86/debug.sock | tee game.jsonl
+```
+
+The client prints a snapshot first, then one JSON line per change. Each event names the field, its new value and the simulation time in seconds. Watch `waiting` as passengers arrive, `stops` and `trains` as you build, and `delivered`, `missed` and `balance` as trains run. Only the game’s responses go to standard output, so the log is ready for replaying through `jq`.
+
+Once the game has started, type one command per line and press Enter:
+
+```json
+{"command":"pause"}
+{"command":"add_budget"}
+{"command":"resume"}
+```
+
+`add_budget` uses the Developer button’s fixed +1000, even while paused. A reply such as `{"ok":"pause"}` confirms the command. Malformed requests or extra fields return `InvalidRequest`; unknown names return `UnknownCommand`. Ctrl+D ends the session. Reconnect with the same path to get fresh state.
+
+The game opens no network port. Each opted-in run creates its own private directory (mode 0700) and removes it on normal exit. Only one client controls the game at a time. A new connection replaces the previous one. The game handles at most one command per frame and disconnects clients that fill the output buffer or send more than 511 bytes before a newline.
+
 ### Code layout
 
 - `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.

@@ -61,6 +61,17 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "mini-fever", .root_module = exe_mod });
     b.installArtifact(exe);
 
+    const client = b.addExecutable(.{
+        .name = "mini-fever-debug",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/debug_client.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    b.installArtifact(client);
+
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
@@ -70,9 +81,10 @@ pub fn build(b: *std.Build) void {
     const coverage = b.option(bool, "coverage", "Instrument tests for zig-cov") orelse false;
     const sim_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/scene.zig"),
+            .root_source_file = b.path("src/tests.zig"),
             .target = target,
             .optimize = optimize,
+            .link_libc = true,
         }),
         // The built-in runner supplies the fuzz callbacks required by zig-cov.
         .test_runner = if (coverage) null else .{ .path = b.path("src/test_runner.zig"), .mode = .simple },
@@ -82,7 +94,6 @@ pub fn build(b: *std.Build) void {
             @panic("Run zig-cov test to supply the coverage runtime");
         sim_tests.use_llvm = true;
         sim_tests.root_module.fuzz = true;
-        sim_tests.root_module.link_libc = true;
         sim_tests.root_module.addObjectFile(.{ .cwd_relative = runtime });
     }
     b.step("test", "Run simulation tests").dependOn(&b.addRunArtifact(sim_tests).step);

@@ -6,6 +6,7 @@ const sim = @import("sim.zig");
 const scene = @import("scene.zig");
 const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
+const Server = @import("debug_server.zig").Server;
 
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
 var scroll: f32 = 0;
@@ -14,7 +15,7 @@ fn onScroll(_: ?*c.GLFWwindow, _: f64, y: f64) callconv(.c) void {
     scroll += @floatCast(y);
 }
 
-pub fn main() !void {
+pub fn main(init: std.process.Init.Minimal) !void {
     if (c.glfwInit() != c.GLFW_TRUE) return error.GlfwInitFailed;
     defer c.glfwTerminate();
     if (c.glfwVulkanSupported() != c.GLFW_TRUE) return error.VulkanNotSupported;
@@ -29,6 +30,10 @@ pub fn main() !void {
 
     var renderer = try Renderer.init(window);
     defer renderer.deinit();
+
+    const debug = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
+    var server: ?Server = if (std.mem.eql(u8, debug, "1")) try Server.init() else null;
+    defer if (server) |*s| s.deinit();
 
     var world = sim.World.init(c.glfwGetTimerValue());
     var drawing: scene.Scene = .{ .vertices = &vertex_storage };
@@ -45,6 +50,7 @@ pub fn main() !void {
 
     while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
+        if (server) |*s| s.poll(&world, &paused, true);
         const now = c.glfwGetTime();
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;
