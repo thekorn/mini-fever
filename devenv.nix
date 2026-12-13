@@ -1,13 +1,19 @@
 { pkgs, lib, ... }:
 
 let
+  ci = builtins.getEnv "GITHUB_ACTIONS" == "true";
   common = import ./nix/dev-env.nix {
     inherit pkgs lib;
-    headlessTests = pkgs.stdenv.hostPlatform.isLinux && builtins.getEnv "GITHUB_ACTIONS" == "true";
+    headlessTests = pkgs.stdenv.hostPlatform.isLinux && ci;
+    coverage = !ci;
   };
 in
 {
   inherit (common) packages env;
+
+  scripts.coverage = lib.mkIf (!ci) {
+    exec = "zig-cov test --include=src/ --format=html --output=coverage.html";
+  };
 
   enterShell = common.shellHook;
 

@@ -1,6 +1,6 @@
 # Dev shell setup shared by devenv.nix (`devenv shell`) and flake.nix
 # (`nix develop`), so both give the same tools and environment.
-{ pkgs, lib, headlessTests ? false }:
+{ pkgs, lib, headlessTests ? false, coverage ? !headlessTests }:
 
 let
   linux = pkgs.stdenv.hostPlatform.isLinux;
@@ -56,8 +56,8 @@ in
       glfw
       codebook # spell checker (codebook-lsp), run by devenv test
     ]
+    ++ lib.optional coverage zcov
     ++ lib.optionals (!headlessTests) [
-      zcov
       sdl3
       zls_0_17 # Zig language server
       vulkan-validation-layers # enabled automatically in Debug builds

@@ -33,12 +33,15 @@ Without devenv, `nix develop` opens the same shell from `flake.nix`. Both build 
 
 `devenv test` runs `zig build test` as a separate check. Both use [Karl Seguin's runner](https://gist.github.com/karlseguin/c6bea5b35e4e8d26af6f81c22cb5d76b). To run one group, try `TEST_FILTER=boarding zig build test`.
 
-Both shells include [zcov](https://github.com/ericsssan/zcov). Coverage uses the built-in Zig runner for the same tests because it supplies the required fuzz callbacks. Use `--include=src/` to keep the Zig standard library and compiler runtime out of the totals.
+From the repository root, run:
 
 ```sh
-zig-cov test --include=src/
-zig-cov test --include=src/ --format=html --output=coverage.html
+devenv shell coverage
 ```
+
+Open `coverage.html` in the repository root to see which lines the tests hit. [zcov](https://github.com/ericsssan/zcov) measures instrumented code under `src/` in the test binary, including test code. It excludes the Zig standard library, compiler runtime and game code that the tests don't compile. The built-in Zig runner supplies the fuzz callbacks zcov needs. Coverage is optional: GitHub Actions runs `devenv test` without building zcov.
+
+For a terminal summary in either development shell, run `zig-cov test --include=src/`.
 
 ### Vulkan drivers
 
