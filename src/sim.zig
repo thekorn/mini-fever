@@ -26,8 +26,9 @@ pub const Shape = enum {
     }
 };
 
-/// The map is 1280 x 720 world units; the renderer scales it to the window.
-pub const world_size: Vec2 = .{ 1280, 720 };
+/// The original district stays at the center of the region.
+pub const world_size: Vec2 = .{ 3840, 2160 };
+pub const world_min: Vec2 = .{ -1280, -720 };
 
 pub const station_capacity = 12;
 pub const train_capacity = 6;
@@ -41,7 +42,7 @@ pub const board_interval = 0.3;
 pub const min_dwell = 0.8;
 /// Trains stop this far along the line from a station's center, so the station stays visible.
 pub const platform_gap = 52.0;
-pub const max_stations = 8;
+pub const max_stations = 14;
 /// Most trains the player can run on one line.
 pub const max_trains = 3;
 /// Share of an even spacing a train waits for at the end of the line before leaving.
@@ -90,6 +91,7 @@ pub fn Passengers(comptime capacity: usize) type {
 pub const Station = struct {
     pos: Vec2,
     shape: Shape,
+    regional: bool = false,
     goods_received: u32 = 0,
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
@@ -243,6 +245,17 @@ pub const World = struct {
         w.addStation(.{ 1150, 180 }, .triangle);
         w.addStation(.{ 155, 320 }, .mine);
         w.addStation(.{ 480, 180 }, .factory);
+        const district_count = w.station_count;
+        w.addStation(.{ -910, 20 }, .square);
+        w.addStation(.{ -520, -440 }, .triangle);
+        w.addStation(.{ 280, -350 }, .circle);
+        w.addStation(.{ 1130, -470 }, .square);
+        w.addStation(.{ 2080, -270 }, .circle);
+        w.addStation(.{ 2220, 320 }, .triangle);
+        w.addStation(.{ 1830, 1050 }, .square);
+        w.addStation(.{ 230, 1130 }, .triangle);
+        w.addStation(.{ -820, 870 }, .circle);
+        for (w.stations[district_count..w.station_count]) |*st| st.regional = true;
         return w;
     }
 
@@ -368,6 +381,8 @@ pub const World = struct {
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
             if (!s.shape.city()) continue;
+            // Outlying towns generate demand only while served by T1.
+            if (s.regional and (w.line == null or !w.line.?.has(i))) continue;
             s.spawn_timer -= dt;
             if (s.spawn_timer <= 0) {
                 w.spawn(i);
@@ -526,6 +541,19 @@ fn run(w: *World, seconds: f32) void {
     const dt = 1.0 / 60.0;
     var t: f32 = 0;
     while (t < seconds) : (t += dt) w.update(dt);
+}
+
+test "regional stops wait for service and the line can reach them all" {
+    var w = World.init(7);
+    run(&w, 60);
+    for (w.stationSlice(), 0..) |st, i| {
+        if (st.regional) try std.testing.expectEqual(0, st.waiting.len);
+        if (i > 0) try std.testing.expect(w.connect(i - 1, i));
+    }
+    run(&w, 3);
+    for (w.stationSlice()) |st| {
+        if (st.regional) try std.testing.expect(st.waiting.len > 0);
+    }
 }
 
 test "workers, ore and goods share a line with a full passenger train" {

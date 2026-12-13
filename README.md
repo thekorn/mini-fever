@@ -54,7 +54,7 @@ mini-fever is a small transport game: an original take on Transport Fever's netw
 zig build run
 ```
 
-The map has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each city, drawn as the shape of the city they want to reach.
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full 3840 × 2160 region and extend T1 to nine more towns, including St Anne on the island. Outlying towns start attracting passengers when you connect them. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
 Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. When storage fills, production waits for a pickup.
 

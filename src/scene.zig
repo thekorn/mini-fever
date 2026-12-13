@@ -43,7 +43,11 @@ const amber = rgb(0xFFC659);
 const mint = rgb(0x63DFB0);
 
 /// Station names, in the order the world creates its stations.
-const station_names = [_][]const u8{ "Pine End", "Millbank", "Highmoor", "Ridge Mine", "Bay Factory" };
+const station_names = [sim.max_stations][]const u8{
+    "Pine End",   "Millbank", "Highmoor", "Ridge Mine", "Bay Factory",
+    "Westport",   "Summit",   "Crown",    "Wells",      "Wind Gap",
+    "Cape Light", "St Anne",  "Bay Head", "Mere",
+};
 
 fn stationName(i: usize) []const u8 {
     return if (i < station_names.len) station_names[i] else "";
@@ -59,9 +63,13 @@ const station_size = 15;
 pub const pick_radius = 34;
 pub const top_bar = 56;
 const bottom_bar = 52;
+pub const board_size: Vec2 = .{ 1280, 720 };
+const map_size = board_size - Vec2{ 0, top_bar + bottom_bar };
+const map_center = Vec2{ 0, top_bar } + map_size * splat(0.5);
+pub const fit_zoom = @reduce(.Min, map_size / sim.world_size);
 
 pub fn overMap(p: Vec2) bool {
-    return p[0] >= 0 and p[0] < sim.world_size[0] and p[1] >= top_bar and p[1] < sim.world_size[1] - bottom_bar;
+    return p[0] >= 0 and p[0] < board_size[0] and p[1] >= top_bar and p[1] < board_size[1] - bottom_bar;
 }
 
 pub const Camera = struct {
@@ -83,7 +91,7 @@ pub const Camera = struct {
         cam.offset += pan;
         if (scroll != 0) {
             cam.anchor = pointer;
-            cam.target = std.math.clamp(cam.target * @exp2(scroll / 5), 0.75, 5);
+            cam.target = std.math.clamp(cam.target * @exp2(scroll / 5), fit_zoom, 5);
         }
         if (cam.zoom != cam.target) {
             const focus = cam.unproject(cam.anchor);
@@ -91,11 +99,23 @@ pub const Camera = struct {
             if (@abs(cam.target - cam.zoom) < 0.0001) cam.zoom = cam.target;
             cam.offset = cam.anchor - focus * splat(cam.zoom);
         }
-        // Leave room to pan at overview scale, but keep the map within reach.
-        const margin = sim.world_size * splat(0.25);
-        cam.offset = @max(-margin + sim.world_size * splat(1 - cam.zoom), @min(margin, cam.offset));
+        // Center each axis once the entire region fits between the bars.
+        const centered = map_center - (sim.world_min + sim.world_size * splat(0.5)) * splat(cam.zoom);
+        const travel = @max(splat(0), sim.world_size * splat(cam.zoom) - map_size) * splat(0.5);
+        cam.offset = @max(centered - travel, @min(centered + travel, cam.offset));
     }
 };
+
+test "zooming all the way out from a corner fits the region between the bars" {
+    var cam = Camera{};
+    cam.update(1, .{ 100, 200 }, 0, .{ 5000, -5000 });
+    cam.update(1, .{ 100, 200 }, -30, .{ 0, 0 });
+    const first = cam.project(sim.world_min);
+    const last = cam.project(sim.world_min + sim.world_size);
+    try std.testing.expect(first[0] >= 0 and last[0] <= board_size[0]);
+    try std.testing.expectApproxEqAbs(@as(f32, top_bar), first[1], 0.001);
+    try std.testing.expectApproxEqAbs(board_size[1] - bottom_bar, last[1], 0.001);
+}
 
 test "zoom holds its focus while the pointer moves, then pan preserves picking" {
     var cam = Camera{};
@@ -294,7 +314,12 @@ pub const Scene = struct {
             s.polyline(preview.slice(), 10, if (valid) fade(coral, 0.55) else fade(muted, 0.35));
         }
 
-        for (w.stations[0..w.station_count], 0..) |*st, i| s.drawStation(w, st, i, ui);
+        // Include boards and labels even when their station is just off screen.
+        const margin = Vec2{ 190, 120 } * splat(@max(0.75, camera.zoom));
+        for (w.stations[0..w.station_count], 0..) |*st, i| {
+            if (@reduce(.Or, @abs(camera.project(st.pos) - map_center) > map_size * splat(0.5) + margin)) continue;
+            s.drawStation(w, st, i, ui);
+        }
         for (0..w.train_count) |k| s.drawTrain(w, k);
         s.camera = .{};
         s.drawBars(w, ui);
@@ -302,13 +327,22 @@ pub const Scene = struct {
 
     fn drawLandscape(s: *Scene, w: *const sim.World) void {
         // Rill Sound fills the bottom right; its coast and the rivers keep to 45 degree turns.
-        const shore = [_]Vec2{ .{ 1280, 430 }, .{ 1180, 530 }, .{ 1060, 530 }, .{ 980, 610 }, .{ 900, 610 }, .{ 840, 670 }, .{ 840, 730 } };
+        const shore = [_]Vec2{
+            .{ 2560, 160 }, .{ 2400, 320 }, .{ 2400, 430 }, .{ 2280, 550 },  .{ 2010, 550 },  .{ 1800, 340 },  .{ 1630, 340 }, .{ 1540, 430 },
+            .{ 1280, 430 }, .{ 1180, 530 }, .{ 1060, 530 }, .{ 980, 610 },   .{ 900, 610 },   .{ 840, 670 },   .{ 840, 820 },  .{ 650, 1010 },
+            .{ 650, 1180 }, .{ 500, 1330 }, .{ 70, 1330 },  .{ -120, 1140 }, .{ -370, 1140 }, .{ -670, 1440 },
+        };
         s.layer();
-        for (1..shore.len) |i| s.triangle(.{ 1290, 730 }, shore[i - 1], shore[i], sea);
-        s.polyline(&.{ .{ 620, -20 }, .{ 620, 110 }, .{ 700, 190 }, .{ 700, 330 }, .{ 640, 390 }, .{ 640, 470 }, .{ 760, 590 }, .{ 940, 590 } }, 24, sea);
-        s.polyline(&.{ .{ -20, 200 }, .{ 170, 200 }, .{ 250, 280 }, .{ 420, 280 }, .{ 500, 360 }, .{ 665, 360 } }, 9, sea);
+        for (shore[0 .. shore.len - 1], shore[1..]) |a, b| {
+            s.triangle(a, b, .{ b[0], 1440 }, sea);
+            s.triangle(a, .{ b[0], 1440 }, .{ a[0], 1440 }, sea);
+        }
+        s.polyline(&.{ .{ 860, -720 }, .{ 860, -460 }, .{ 620, -220 }, .{ 620, 110 }, .{ 700, 190 }, .{ 700, 330 }, .{ 640, 390 }, .{ 640, 470 }, .{ 760, 590 }, .{ 980, 590 }, .{ 1050, 660 } }, 24, sea);
+        s.polyline(&.{ .{ -1280, -280 }, .{ -870, -280 }, .{ -590, 0 }, .{ -340, 0 }, .{ -140, 200 }, .{ 170, 200 }, .{ 250, 280 }, .{ 420, 280 }, .{ 500, 360 }, .{ 665, 360 } }, 12, sea);
+        s.polyline(&.{ .{ -750, -160 }, .{ -750, 290 }, .{ -430, 610 }, .{ -430, 800 }, .{ -220, 1010 }, .{ -220, 1170 } }, 19, sea);
+        s.polyline(&.{ .{ 1890, -720 }, .{ 1890, -410 }, .{ 1630, -150 }, .{ 1630, 80 }, .{ 1490, 220 }, .{ 1490, 460 } }, 21, sea);
         s.polyline(&shore, 2, coast);
-        for ([_][3]f32{ .{ 1180, 640, 22 }, .{ 1250, 606, 12 }, .{ 1030, 652, 9 } }) |isle| {
+        for ([_][3]f32{ .{ 1180, 640, 22 }, .{ 1250, 606, 12 }, .{ 1030, 652, 9 }, .{ 1830, 1050, 211 }, .{ 1440, 880, 45 }, .{ 2140, 780, 70 }, .{ 2310, 720, 27 }, .{ 1020, 1250, 95 } }) |isle| {
             var points: [8]Vec2 = undefined;
             for (&points, 0..) |*p, k| {
                 const a = std.math.pi / 4.0 * (@as(f32, @floatFromInt(k)) + 0.5);
@@ -318,7 +352,7 @@ pub const Scene = struct {
         }
 
         // Faint contour lines on the high ground.
-        for ([_]Vec2{ .{ 1250, 110 }, .{ 30, 360 } }) |hill| {
+        for ([_]Vec2{ .{ 1250, 110 }, .{ 30, 360 }, .{ -920, 490 }, .{ -340, -330 }, .{ -80, -490 }, .{ 1400, -370 }, .{ 2180, -80 }, .{ 340, 850 }, .{ -1160, 1090 } }) |hill| {
             s.layer();
             for (0..7) |ring| {
                 var points: [49]Vec2 = undefined;
@@ -358,14 +392,22 @@ pub const Scene = struct {
             }
         }
 
-        // The dot grid of the signal board.
+        // Only tessellate visible dots and thin the grid at regional scale.
         s.layer();
-        var x: f32 = 12;
-        while (x < sim.world_size[0]) : (x += 24) {
-            var y: f32 = top_bar + 10;
-            while (y < sim.world_size[1] - bottom_bar) : (y += 24) s.rawDisc(.{ x, y }, 1.1, grid_dot);
+        const lo = @max(sim.world_min, s.camera.unproject(.{ 0, top_bar }));
+        const hi = @min(sim.world_min + sim.world_size, s.camera.unproject(.{ board_size[0], board_size[1] - bottom_bar }));
+        const step: f32 = if (s.camera.zoom < 0.4) 72 else if (s.camera.zoom < 0.75) 48 else 24;
+        const radius = @max(1, 0.65 / s.camera.zoom);
+        var x = sim.world_min[0] + 12;
+        while (x < hi[0]) : (x += step) {
+            if (x < lo[0]) continue;
+            var y = sim.world_min[1] + 12;
+            while (y < hi[1]) : (y += step) {
+                if (y >= lo[1]) s.rawBox(.{ x, y }, .{ 1, 0 }, radius, radius, grid_dot);
+            }
         }
-        s.text("Rill Sound", 1160, 566, .{ .size = 9, .color = water_text, .tracking = 3.2, .@"align" = .center, .bold = true });
+        const overview = s.camera.zoom < 0.75;
+        s.text("Rill Sound", if (overview) 1180 else 1160, if (overview) 960 else 566, .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
     }
 
     fn nearCorridor(stations: []const sim.Station, p: Vec2) bool {
@@ -376,6 +418,13 @@ pub const Scene = struct {
     }
 
     fn drawStation(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize, ui: Ui) void {
+        const camera = s.camera;
+        defer s.camera = camera;
+        const overview = camera.zoom < 0.75;
+        if (overview) {
+            s.camera.zoom = 0.75;
+            s.camera.offset = camera.project(st.pos) - st.pos * splat(s.camera.zoom);
+        }
         const r: f32 = station_size;
         const on_line = if (w.line) |line| line.has(i) else false;
         // Stations the line does not reach yet pulse outward to invite a drag.
@@ -415,8 +464,9 @@ pub const Scene = struct {
 
         const name = stationName(i);
         const label: TextStyle = .{ .size = 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
-        const name_y = if (st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
+        const name_y = if (st.shape.city() and !(overview and st.shape == .triangle)) st.pos[1] + r + 14 else st.pos[1] - 43;
         s.text(name, st.pos[0], name_y, label);
+        if (overview) return;
         if (on_line) {
             // A line chip after the name, like the T1 sign on the platform.
             const chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
@@ -552,8 +602,8 @@ pub const Scene = struct {
     }
 
     fn drawBars(s: *Scene, w: *const sim.World, ui: Ui) void {
-        const width = sim.world_size[0];
-        const height = sim.world_size[1];
+        const width = board_size[0];
+        const height = board_size[1];
         var buf: [96]u8 = undefined;
 
         // Header: brand, service clock, and the score.
@@ -625,7 +675,7 @@ pub const Scene = struct {
         } else "Drag between two stations to open the line";
         s.text(status, 232, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
-        s.text("T add train * Space pause * R restart", width - 28, mid - 10, hint);
+        s.text("0 fit map * T add train * Space pause * R restart", width - 28, mid - 10, hint);
         s.text("Right-click or Backspace removes line", width - 28, mid + 3, hint);
     }
 };

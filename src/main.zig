@@ -53,12 +53,15 @@ pub fn main() !void {
         const over_map = !captured and scene.overMap(pointer);
         const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
         const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
-        if (keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0)) == .pressed) camera = .{};
+        if (keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0)) == .pressed) {
+            camera.target = scene.fit_zoom;
+            camera.anchor = scene.board_size * sim.splat(0.5);
+        }
         const pan = if (pan_from) |start| pointer - start else sim.splat(0);
         camera.update(dt, pointer, if (over_map) scroll else 0, pan);
         scroll = 0;
         const cursor = camera.unproject(pointer);
-        const hover = if (over_map) world.stationAt(cursor, scene.pick_radius) else null;
+        const hover = if (over_map) world.stationAt(cursor, @max(scene.pick_radius, 16 / camera.zoom)) else null;
 
         // Choose the gesture once, so passing over a station never steals a pan.
         if (over_map and left == .pressed and pan_from == null) drag_from = hover;
@@ -97,7 +100,7 @@ pub fn main() !void {
         }
 
         drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused }, camera);
-        try renderer.draw(drawing.items(), sim.world_size, scene.background);
+        try renderer.draw(drawing.items(), scene.board_size, scene.background);
     }
 }
 
@@ -122,8 +125,8 @@ fn boardInput(window: *c.GLFWwindow) struct { pointer: sim.Vec2, header_bottom: 
     var h: c_int = 0;
     c.glfwGetWindowSize(window, &w, &h);
     const size = sim.Vec2{ @floatFromInt(@max(w, 1)), @floatFromInt(@max(h, 1)) };
-    const scale = @min(size[0] / sim.world_size[0], size[1] / sim.world_size[1]);
-    const offset = (size - sim.world_size * sim.splat(scale)) * sim.splat(0.5);
+    const scale = @min(size[0] / scene.board_size[0], size[1] / scene.board_size[1]);
+    const offset = (size - scene.board_size * sim.splat(scale)) * sim.splat(0.5);
     return .{
         .pointer = (sim.Vec2{ @floatCast(x), @floatCast(y) } - offset) / sim.splat(scale),
         .header_bottom = offset[1] + scene.top_bar * scale,
