@@ -1,4 +1,4 @@
-# mini fever
+# ![Mini Fever](docs/logo.svg)
 
 ## Development setup
 

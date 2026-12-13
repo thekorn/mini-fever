@@ -114,14 +114,40 @@ struct Poster {
         }
     }
 
+    void littleLocal(float offset) {
+        constexpr ImU32 amber = IM_COL32(255, 198, 89, 255);
+        constexpr ImU32 navy = IM_COL32(17, 34, 53, 255);
+        constexpr float ratio = 1.18f;
+        const float unit = ratio * scale;
+        auto at = [&](float x, float y) { return point(-359 + x * ratio, 149 + y * ratio + offset); };
+        for (auto p : {at(24,74), at(76,74), at(91,94), at(77,94), at(73,88), at(27,88), at(23,94), at(9,94)})
+            draw->PathLineTo(p);
+        draw->PathFillConcave(offset ? ink : white);
+        draw->AddRectFilled(at(39,3), at(61,16), offset ? ink : amber);
+        draw->AddRectFilled(at(13,12), at(87,55), offset ? ink : white, 21 * unit, ImDrawFlags_RoundCornersTop);
+        draw->AddRectFilled(at(13,51), at(87,78), offset ? ink : coral, 16 * unit, ImDrawFlags_RoundCornersBottom);
+        if (offset) return;
+
+        draw->AddRectFilled(at(22,24), at(78,44), navy, 10 * unit, ImDrawFlags_RoundCornersTop);
+        for (int side : {-1, 1}) {
+            float x = 50 + side * 14;
+            draw->AddBezierQuadratic(at(x - 4, 38), at(x, 30), at(x + 4, 38), white, 4 * unit);
+            draw->AddCircleFilled(at(50 + side * 22, 63), 6 * unit, amber);
+        }
+        draw->AddBezierQuadratic(at(43,62), at(50,71), at(57,62), navy, 4 * unit);
+    }
+
     // Slanted lettering on a ten-unit cap height, with a deep offset shadow.
     void wordmark() {
+        constexpr float ratio = .86f;
         for (int shadow : {1, 0}) {
+            littleLocal(shadow * 8 * ratio);
             float x = -316;
             for (char letter : "MINI FEVER") {
                 ImU32 color = shadow ? ink : (x < -60 ? white : coral);
                 auto shape = [&](std::initializer_list<ImVec2> path) {
-                    for (auto p : path) draw->PathLineTo(point(x + p.x * 9 + (5 - p.y) * 1.7f, 158 + p.y * 10 + shadow * 8));
+                    for (auto p : path) draw->PathLineTo(point(65 + ratio * (x + p.x * 9 + (5 - p.y) * 1.7f),
+                                                             208 + ratio * ((p.y - 5) * 10 + shadow * 8)));
                     draw->PathFillConcave(color);
                 };
                 switch (letter) {

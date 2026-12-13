@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-390 -90 780 180" width="780" height="180" role="img" aria-labelledby="title">
+  <title id="title">Mini Fever</title>
+  <defs>
+    <linearGradient id="bay" x2="0" y2="1">
+      <stop stop-color="#112235"/>
+      <stop offset="1" stop-color="#315c78"/>
+    </linearGradient>
+    <path id="rails" d="M24 74H76L91 94H77L73 88H27L23 94H9Z"/>
+    <path id="cab" d="M13 55V33A21 21 0 0 1 34 12H66A21 21 0 0 1 87 33V55Z"/>
+    <path id="nose" d="M13 51H87V62A16 16 0 0 1 71 78H29A16 16 0 0 1 13 62Z"/>
+    <path id="i" transform="scale(9 1)" d="M0 0H2.8V10H0Z"/>
+    <path id="e" transform="scale(9 1)" d="M0 0H7V2.3H2.8V3.9H6.2V6.1H2.8V7.7H7V10H0Z"/>
+    <g id="first">
+      <path transform="translate(-316 0) scale(9 1)" d="M0 0H2.7L4.5 4 6.3 0H9V10H6.4V4.7L4.5 8.5 2.6 4.7V10H0Z"/>
+      <use xlink:href="#i" x="-226"/>
+      <path transform="translate(-191 0) scale(9 1)" d="M0 0H2.6L5.4 5V0H8V10H5.4L2.6 5V10H0Z"/>
+      <use xlink:href="#i" x="-110"/>
+    </g>
+    <g id="second">
+      <path transform="translate(-51 0) scale(9 1)" d="M0 0H7V2.3H2.8V4H6V6.3H2.8V10H0Z"/>
+      <use xlink:href="#e" x="20"/>
+      <path transform="translate(91 0) scale(9 1)" d="M0 0H3L4.3 6.7 5.6 0H8.6L6 10H2.6Z"/>
+      <use xlink:href="#e" x="176"/>
+      <path transform="translate(247 0) scale(9 1)" fill-rule="evenodd" d="M0 0H6.6L8 1.4V5L6.4 6.4 8.4 10H5.2L3.5 6.5H2.8V10H0ZM2.8 2.2H5.2V4.3H2.8Z"/>
+    </g>
+  </defs>
+  <rect x="-390" y="-90" width="780" height="180" rx="16" fill="url(#bay)"/>
+  <g transform="translate(-359 -59) scale(1.18)">
+    <g transform="translate(0 5.83)" fill="#091828">
+      <use xlink:href="#rails"/><use xlink:href="#cab"/><use xlink:href="#nose"/>
+    </g>
+    <use xlink:href="#rails" fill="#edf6ff"/>
+    <path fill="#ffc659" d="M39 3H61V16H39Z"/>
+    <use xlink:href="#cab" fill="#edf6ff"/>
+    <use xlink:href="#nose" fill="#ff7961"/>
+    <path fill="#112235" d="M22 44V34A10 10 0 0 1 32 24H68A10 10 0 0 1 78 34V44Z"/>
+    <g fill="none" stroke-width="4">
+      <path stroke="#edf6ff" d="M32 38Q36 30 40 38M60 38Q64 30 68 38"/>
+      <path stroke="#112235" d="M43 62Q50 71 57 62"/>
+    </g>
+    <circle cx="28" cy="63" r="6" fill="#ffc659"/>
+    <circle cx="72" cy="63" r="6" fill="#ffc659"/>
+  </g>
+  <g transform="translate(65 0) scale(.86)">
+    <g transform="translate(0 8) matrix(1 0 -1.7 10 8.5 -50)" fill="#091828">
+      <use xlink:href="#first"/><use xlink:href="#second"/>
+    </g>
+    <g transform="matrix(1 0 -1.7 10 8.5 -50)">
+      <use xlink:href="#first" fill="#edf6ff"/><use xlink:href="#second" fill="#ff7961"/>
+    </g>
+  </g>
+</svg>
