@@ -21,3 +21,9 @@ zig build run
 - [Hot reload](docs/development.md#hot-reload-on-linux-and-macos), [tests and coverage](docs/development.md#simulation-tests-and-coverage), [code layout](docs/development.md#code-layout)
 - [Live debugging](docs/debugging.md) and [connecting an agent with MCP](docs/debugging.md#connect-an-agent-with-mcp)
 - [Game engine architecture](docs/architecture.md)
+
+## License
+
+The [MIT License](LICENSE) covers all material in this repository owned by Markus Korn, including code, documentation, artwork, and music.
+
+Third-party material remains subject to its own terms. See the [skill notices](.agents/skills/NOTICE.md).
