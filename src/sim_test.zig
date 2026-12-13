@@ -152,12 +152,13 @@ test "budget charges the bent leg and first train together, then only new track"
     try std.testing.expectEqual(-train_price, w.stations[platform].transactions[0].amount);
 }
 
-test "regional stops wait for service and the line can reach them all" {
+test "towns wait for service and the line can reach them all" {
     var w = World.init(7);
     w.balance = 30000;
     run(&w, 60);
+    try std.testing.expectEqual(0, w.missed);
     for (w.stationSlice(), 0..) |st, i| {
-        if (st.regional) try std.testing.expectEqual(0, st.waiting.len);
+        try std.testing.expectEqual(0, st.waiting.len);
         if (i > 0) try std.testing.expect(w.connect(i - 1, i));
     }
     run(&w, 3);
@@ -259,12 +260,34 @@ test "only one line, between two different stations" {
     try std.testing.expect(w.connect(0, 1));
 }
 
-test "a full station turns new passengers away" {
+test "riders want only towns the line reaches, and a full station turns them away" {
     var w = World.init(7);
+    try std.testing.expect(w.connect(0, 1));
+    // Nobody collects them.
+    w.train_count = 0;
     run(&w, 120);
     try std.testing.expect(w.stations[0].waiting.full());
     try std.testing.expect(w.missed > 0);
-    for (w.stations[0].waiting.slice()) |dest| try std.testing.expect(dest != .circle);
+    for (w.stations[0].waiting.slice()) |dest| try std.testing.expectEqual(.square, dest);
+    try std.testing.expectEqual(0, w.stations[2].waiting.len);
+}
+
+test "a rider whose town left the line gives up their place to a new one" {
+    var w = fixedWorld();
+    for (0..sim.station_capacity) |_| w.stations[0].waiting.push(.triangle);
+    try std.testing.expect(w.connect(0, 1));
+    w.train_count = 0;
+    run(&w, 10);
+    const board = w.stations[0].waiting.slice();
+    const arrived = std.mem.countScalar(Shape, board, .square);
+    try std.testing.expect(arrived > 0);
+    try std.testing.expectEqual(sim.station_capacity, board.len);
+    try std.testing.expectEqual(arrived, w.missed);
+
+    // A town the line reaches again keeps its riders.
+    try std.testing.expect(w.connect(1, 2));
+    run(&w, 10);
+    try std.testing.expectEqual(sim.station_capacity - arrived, std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle));
 }
 
 test "the line grows only from an end, to a station not yet on it" {

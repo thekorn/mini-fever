@@ -73,7 +73,7 @@ zig build run
 
 Each new game generates a landscape from elevation. You might get an inland lake district, a peninsula or a chain of islands. Rivers can join on the way to a lake or the sea, and some regions have no rivers at all. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
 
-The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. Outlying towns start attracting passengers when you connect them. Passengers wait on the small board above each city and get off at the next city matching their shape.
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. A town sends passengers once the line serves it, and only toward town shapes the line reaches. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
 Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. When storage fills, production waits for a pickup.
 

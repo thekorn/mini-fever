@@ -435,8 +435,8 @@ pub const World = struct {
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
             if (!s.shape.city()) continue;
-            // Outlying towns generate demand only while served by T1.
-            if (s.regional and (w.line == null or !w.line.?.has(i))) continue;
+            // A town sends riders only while a line serves it.
+            if (!w.served(i)) continue;
             s.spawn_timer -= dt;
             if (s.spawn_timer <= 0) {
                 w.spawn(i);
@@ -452,22 +452,40 @@ pub const World = struct {
         return (2.0 + w.rng.random().float(f32) * 2.5) * pace;
     }
 
+    /// Whether a line stops at `station`.
+    pub fn served(w: *const World, station: usize) bool {
+        const line = w.line orelse return false;
+        return line.has(station);
+    }
+
+    /// Town shapes a rider starting at `station` can reach by train.
+    pub fn reach(w: *const World, station: usize) std.EnumSet(Shape) {
+        var set: std.EnumSet(Shape) = .empty;
+        const line = w.line orelse return set;
+        if (!line.has(station)) return set;
+        for (line.stopSlice()) |i| if (w.stations[i].shape.city()) set.insert(w.stations[i].shape);
+        set.remove(w.stations[station].shape);
+        return set;
+    }
+
+    /// A new rider wants one of the towns they can reach, each shape equally often.
     fn spawn(w: *World, i: usize) void {
         const s = &w.stations[i];
-        var choices: [max_stations]Shape = undefined;
-        var n: usize = 0;
-        for (w.stationSlice()) |other| {
-            if (other.shape.city() and other.shape != s.shape) {
-                choices[n] = other.shape;
-                n += 1;
-            }
-        }
+        const reachable = w.reach(i);
+        const n = reachable.count();
         if (n == 0) return;
         if (s.waiting.full()) {
             w.missed += 1;
+            // A rider whose town the line no longer reaches gives up their place first.
+            if (s.waiting.takeAny(reachable.complement()) == null) return;
+        }
+        var pick = w.rng.random().uintLessThan(usize, n);
+        var shapes = reachable.iterator();
+        while (shapes.next()) |shape| : (pick -= 1) {
+            if (pick > 0) continue;
+            s.waiting.push(shape);
             return;
         }
-        s.waiting.push(choices[w.rng.random().uintLessThan(usize, n)]);
     }
 
     /// How far a train is around the line's round trip: out along the route, then back.
