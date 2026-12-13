@@ -54,13 +54,15 @@ mini-fever is a small transport game: an original take on Transport Fever's netw
 zig build run
 ```
 
-The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full 3840 × 2160 region and extend T1 to nine more towns, including St Anne on the island. Outlying towns start attracting passengers when you connect them. Passengers wait on the small board above each city and get off at the next city matching their shape.
+Each new game redraws the coast, rivers, hills, islands and stops. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
+
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. Outlying towns start attracting passengers when you connect them. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
 Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. When storage fills, production waits for a pickup.
 
 The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
 
-You start with **2,000**. Track costs 1 per map unit along the bends, rounded up for each new connection. Each train costs 500. Drag onto a station to preview the price in the footer before releasing. Opening a line includes its first train. The four stops above cost 1,665 altogether, leaving 335. Removing a line gives no refund.
+You start with **2,000**. Track costs 1 per map unit along the bends, rounded up for each new connection. Each train costs 500. Drag onto a station to preview the price in the footer before releasing. Opening a line includes its first train. The four stops above cost at most 1,700 altogether, leaving at least 300. Removing a line gives no refund.
 
 Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a city. Ore earns nothing on its own. If you run short, wait for deliveries, restart with R, or click **Budget +1000** in the Developer panel, even while paused.
 
@@ -102,6 +104,7 @@ The game opens no network port. Each opted-in run creates its own private direct
 ### Code layout
 
 - `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.
+- `src/terrain.zig` generates the landscape shared by station placement and drawing. Use `World.init(seed)` to reproduce a map in tests.
 - `src/scene.zig` turns the world into colored triangles in the signal board style.
 - `src/font.zig` is the stroke font used for station names and the header and footer.
 - `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA). Each shape gets its own depth, so translucent glows blend once.

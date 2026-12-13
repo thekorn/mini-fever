@@ -327,33 +327,26 @@ pub const Scene = struct {
     }
 
     fn drawLandscape(s: *Scene, w: *const sim.World) void {
-        // Rill Sound fills the bottom right; its coast and the rivers keep to 45 degree turns.
-        const shore = [_]Vec2{
-            .{ 2560, 160 }, .{ 2400, 320 }, .{ 2400, 430 }, .{ 2280, 550 },  .{ 2010, 550 },  .{ 1800, 340 },  .{ 1630, 340 }, .{ 1540, 430 },
-            .{ 1280, 430 }, .{ 1180, 530 }, .{ 1060, 530 }, .{ 980, 610 },   .{ 900, 610 },   .{ 840, 670 },   .{ 840, 820 },  .{ 650, 1010 },
-            .{ 650, 1180 }, .{ 500, 1330 }, .{ 70, 1330 },  .{ -120, 1140 }, .{ -370, 1140 }, .{ -670, 1440 },
-        };
+        const shore = w.terrain.shore.slice();
+        const edge = w.terrain.sea_edge;
         s.layer();
         for (shore[0 .. shore.len - 1], shore[1..]) |a, b| {
-            s.triangle(a, b, .{ b[0], 1440 }, sea);
-            s.triangle(a, .{ b[0], 1440 }, .{ a[0], 1440 }, sea);
+            s.triangle(a, b, .{ b[0], edge }, sea);
+            s.triangle(a, .{ b[0], edge }, .{ a[0], edge }, sea);
         }
-        s.polyline(&.{ .{ 860, -720 }, .{ 860, -460 }, .{ 620, -220 }, .{ 620, 110 }, .{ 700, 190 }, .{ 700, 330 }, .{ 640, 390 }, .{ 640, 470 }, .{ 760, 590 }, .{ 980, 590 }, .{ 1050, 660 } }, 24, sea);
-        s.polyline(&.{ .{ -1280, -280 }, .{ -870, -280 }, .{ -590, 0 }, .{ -340, 0 }, .{ -140, 200 }, .{ 170, 200 }, .{ 250, 280 }, .{ 420, 280 }, .{ 500, 360 }, .{ 665, 360 } }, 12, sea);
-        s.polyline(&.{ .{ -750, -160 }, .{ -750, 290 }, .{ -430, 610 }, .{ -430, 800 }, .{ -220, 1010 }, .{ -220, 1170 } }, 19, sea);
-        s.polyline(&.{ .{ 1890, -720 }, .{ 1890, -410 }, .{ 1630, -150 }, .{ 1630, 80 }, .{ 1490, 220 }, .{ 1490, 460 } }, 21, sea);
-        s.polyline(&shore, 2, coast);
-        for ([_][3]f32{ .{ 1180, 640, 22 }, .{ 1250, 606, 12 }, .{ 1030, 652, 9 }, .{ 1830, 1050, 211 }, .{ 1440, 880, 45 }, .{ 2140, 780, 70 }, .{ 2310, 720, 27 }, .{ 1020, 1250, 95 } }) |isle| {
+        for (&w.terrain.rivers, [_]f32{ 16, 24, 19 }) |*river, width| s.polyline(river.slice(), width, sea);
+        s.polyline(shore, 2, coast);
+        for (w.terrain.islands, [_]f32{ 22, 65, 12, 45, 70, 27, 55 }) |isle, radius| {
             var points: [8]Vec2 = undefined;
             for (&points, 0..) |*p, k| {
                 const a = std.math.pi / 4.0 * (@as(f32, @floatFromInt(k)) + 0.5);
-                p.* = Vec2{ isle[0], isle[1] } + Vec2{ @cos(a) * 1.4, @sin(a) } * splat(isle[2]);
+                p.* = isle + Vec2{ @cos(a) * 1.4, @sin(a) } * splat(radius);
             }
             s.polygon(&points, background);
         }
 
         // Faint contour lines on the high ground.
-        for ([_]Vec2{ .{ 1250, 110 }, .{ 30, 360 }, .{ -920, 490 }, .{ -340, -330 }, .{ -80, -490 }, .{ 1400, -370 }, .{ 2180, -80 }, .{ 340, 850 }, .{ -1160, 1090 } }) |hill| {
+        for (w.terrain.hills) |hill| {
             s.layer();
             for (0..7) |ring| {
                 var points: [49]Vec2 = undefined;
@@ -367,7 +360,7 @@ pub const Scene = struct {
         }
 
         // Low town blocks around each station, kept clear of every corridor a line could take.
-        var rng = std.Random.DefaultPrng.init(83);
+        var rng = std.Random.DefaultPrng.init(w.seed);
         const random = rng.random();
         const stations = w.stations[0..w.station_count];
         for (w.stations[0..w.station_count], 0..) |st, i| {
@@ -408,7 +401,7 @@ pub const Scene = struct {
             }
         }
         const overview = s.camera.zoom < 0.75;
-        s.text("Rill Sound", if (overview) 1180 else 1160, if (overview) 960 else 566, .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
+        s.text("Rill Sound", w.terrain.sound[0], w.terrain.sound[1], .{ .size = if (overview) 29 else 9, .color = water_text, .tracking = if (overview) 10 else 3.2, .@"align" = .center, .bold = true });
     }
 
     fn nearCorridor(stations: []const sim.Station, p: Vec2) bool {
@@ -464,8 +457,8 @@ pub const Scene = struct {
         }
 
         const name = stationName(i);
-        const label: TextStyle = .{ .size = 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
-        const name_y = if (st.shape.city() and !(overview and st.shape == .triangle)) st.pos[1] + r + 14 else st.pos[1] - 43;
+        const label: TextStyle = .{ .size = if (overview) 9 else 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
+        const name_y = if (overview or st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
         s.text(name, st.pos[0], name_y, label);
         if (overview) return;
         if (on_line) {

@@ -2,6 +2,7 @@
 //! It has no rendering or platform dependencies, so it runs in plain unit tests.
 const std = @import("std");
 const economy = @import("economy.zig");
+const geography = @import("terrain.zig");
 
 const starting_budget = 2000;
 const track_rate = 1.0;
@@ -232,6 +233,8 @@ pub const Train = struct {
 };
 
 pub const World = struct {
+    seed: u64,
+    terrain: geography.Terrain,
     stations: [max_stations]Station = undefined,
     station_count: usize = 0,
     line: ?Line = null,
@@ -246,30 +249,55 @@ pub const World = struct {
     elapsed: f32 = 0,
 
     pub fn init(seed: u64) World {
-        var w: World = .{ .rng = .init(seed) };
-        w.addStation(.{ 300, 520 }, .circle);
-        w.addStation(.{ 980, 230 }, .square);
-        w.addStation(.{ 1150, 180 }, .triangle);
-        w.addStation(.{ 155, 320 }, .mine);
-        w.addStation(.{ 480, 180 }, .factory);
-        const district_count = w.station_count;
-        w.addStation(.{ -910, 20 }, .square);
-        w.addStation(.{ -520, -440 }, .triangle);
-        w.addStation(.{ 280, -350 }, .circle);
-        w.addStation(.{ 1130, -470 }, .square);
-        w.addStation(.{ 2080, -270 }, .circle);
-        w.addStation(.{ 2220, 320 }, .triangle);
-        w.addStation(.{ 1830, 1050 }, .square);
-        w.addStation(.{ 230, 1130 }, .triangle);
-        w.addStation(.{ -820, 870 }, .circle);
-        for (w.stations[district_count..w.station_count]) |*st| st.regional = true;
-        return w;
+        var generator = std.Random.DefaultPrng.init(seed);
+        const random = generator.random();
+        while (true) {
+            var w: World = .{ .seed = seed, .terrain = .generate(random), .rng = .init(seed) };
+            if (w.placeStations(random)) return w;
+        }
     }
 
-    fn addStation(w: *World, pos: Vec2, shape: Shape) void {
-        const first_spawn = 0.8 + w.rng.random().float(f32) * 1.5;
-        w.stations[w.station_count] = .{ .pos = pos, .shape = shape, .spawn_timer = first_spawn };
-        w.station_count += 1;
+    fn placeStations(w: *World, random: std.Random) bool {
+        const shapes = [max_stations]Shape{ .circle, .square, .triangle, .mine, .factory, .square, .triangle, .circle, .square, .circle, .triangle, .square, .triangle, .circle };
+        // Grow the suggested freight line first, keeping each of its three legs within 400 units.
+        const order = [max_stations]usize{ 0, 3, 4, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+        for (order, 0..) |index, n| {
+            const regional = n >= 5;
+            const inset: f32 = if (shapes[index] == .factory) 190 else 125;
+            const lo: Vec2 = if (regional) world_min + splat(200) else .{ inset, 185 };
+            const hi: Vec2 = if (regional) world_min + world_size - splat(200) else .{ 1280 - inset, 580 };
+            var best: f32 = if (regional) 380 else 260;
+            var chosen: ?Vec2 = null;
+            candidate: for (0..100) |_| {
+                const p = geography.point(random, lo, hi);
+                if (regional and p[0] > -100 and p[0] < 1380 and p[1] > -50 and p[1] < 780) continue;
+                // Leave the upper right clear for the developer panel at both camera presets.
+                if (regional) {
+                    if (p[0] > 1780 and p[1] < -380) continue;
+                } else if (p[0] + inset > 1020 and p[1] < 255) continue;
+                if (n > 0 and n < 4 and Route.octilinear(w.stations[order[n - 1]].pos, p).totalLength() > 400) continue;
+                var nearest = std.math.inf(f32);
+                for (order[0..n]) |i| {
+                    const gap = @abs(w.stations[i].pos - p);
+                    // Workplaces have wide production boards above their stops.
+                    if (!regional and gap[0] < 310 and gap[1] < 195) continue :candidate;
+                    nearest = @min(nearest, length(gap));
+                }
+                if (nearest < best or !w.terrain.onLand(p, 90)) continue;
+                chosen = p;
+                if (!regional) break;
+                // Spread outlying cities across the remaining dry land.
+                best = nearest;
+            }
+            w.stations[index] = .{
+                .pos = chosen orelse return false,
+                .shape = shapes[index],
+                .regional = regional,
+                .spawn_timer = 0.8 + w.rng.random().float(f32) * 1.5,
+            };
+        }
+        w.station_count = shapes.len;
+        return true;
     }
 
     pub fn stationSlice(w: *World) []Station {
@@ -559,8 +587,19 @@ pub const World = struct {
     }
 };
 
-fn quietWorld() World {
+// Prices, travel times and platform directions in the line tests use known distances.
+fn fixedWorld() World {
     var w = World.init(1);
+    w.stations[0].pos = .{ 300, 520 };
+    w.stations[1].pos = .{ 980, 230 };
+    w.stations[2].pos = .{ 1150, 180 };
+    w.stations[3].pos = .{ 155, 320 };
+    w.stations[4].pos = .{ 480, 180 };
+    return w;
+}
+
+fn quietWorld() World {
+    var w = fixedWorld();
     for (w.stationSlice()) |*s| s.spawn_timer = std.math.inf(f32);
     return w;
 }
@@ -571,8 +610,56 @@ fn run(w: *World, seconds: f32) void {
     while (t < seconds) : (t += dt) w.update(dt);
 }
 
+test "a seed reproduces the region and changing it moves the district and outlying stops" {
+    const a = World.init(42);
+    const replay = World.init(a.seed);
+    const b = World.init(43);
+    try std.testing.expectEqual(a.terrain.shore.len, replay.terrain.shore.len);
+    for (a.terrain.shore.slice(), replay.terrain.shore.slice()) |p, q| try std.testing.expectEqual(p, q);
+    try std.testing.expect(a.terrain.shore.points[1][1] != b.terrain.shore.points[1][1]);
+    for (a.stations, replay.stations, b.stations) |first, same, other| {
+        try std.testing.expectEqual(first.pos, same.pos);
+        try std.testing.expect(length(first.pos - other.pos) > 0);
+    }
+}
+
+test "generated regions keep dry distinct stops and affordable passenger and freight openings" {
+    try std.testing.expectEqual(Vec2{ 3840, 2160 }, world_size);
+    for (0..1000) |seed| {
+        errdefer std.debug.print("world seed {d}\n", .{seed});
+        var w = World.init(seed);
+        const shore = w.terrain.shore.slice();
+        try std.testing.expectEqual(world_min[0], shore[0][0]);
+        try std.testing.expectEqual((world_min + world_size)[0], shore[shore.len - 1][0]);
+        var counts = std.EnumArray(Shape, usize).initFill(0);
+        for (w.stationSlice(), 0..) |st, i| {
+            counts.getPtr(st.shape).* += 1;
+            try std.testing.expect(@reduce(.And, st.pos >= world_min));
+            try std.testing.expect(@reduce(.And, st.pos <= world_min + world_size));
+            try std.testing.expect(w.terrain.onLand(st.pos, 60));
+            for (w.stations[0..i]) |other| try std.testing.expect(length(st.pos - other.pos) >= 260);
+            try std.testing.expectEqual(i >= 5, st.regional);
+            if (!st.regional) {
+                try std.testing.expect(@reduce(.And, st.pos >= Vec2{ 90, 150 }));
+                try std.testing.expect(@reduce(.And, st.pos <= Vec2{ 1190, 600 }));
+            }
+        }
+        for ([_]Shape{ .circle, .square, .triangle }) |shape| try std.testing.expectEqual(4, counts.get(shape));
+        try std.testing.expectEqual(1, counts.get(.mine));
+        try std.testing.expectEqual(1, counts.get(.factory));
+        var passenger = w;
+        try std.testing.expect(passenger.connect(0, 1));
+        try std.testing.expectEqual(1, passenger.train_count);
+        try std.testing.expect(w.connect(0, 3));
+        try std.testing.expect(w.connect(3, 4));
+        try std.testing.expect(w.connect(4, 1));
+        try std.testing.expectEqual(1, w.train_count);
+        try std.testing.expect(w.balance >= 300);
+    }
+}
+
 test "budget charges the bent leg and first train together, then only new track" {
-    var w = World.init(1);
+    var w = fixedWorld();
     // 390 straight units and 290 diagonal steps, rounded up once.
     const opening = 801 + train_price;
     try std.testing.expectEqual(opening, w.connectionCost(0, 1));
@@ -805,7 +892,7 @@ test "the player adds trains up to the limit, each starting in the biggest gap" 
 }
 
 test "trains that start together spread out around the line" {
-    var w = World.init(3);
+    var w = fixedWorld();
     w.balance = 3000;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
