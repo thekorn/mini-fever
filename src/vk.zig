@@ -77,12 +77,14 @@ pub const Renderer = struct {
         try r.createSwapchain();
         try r.createPipeline();
         try r.createFrames();
+        if (!c.panelInit(window, r.instance, r.physical, r.device, r.queue_family, r.queue, frames_in_flight, r.format, depth_format, r.samples)) return error.PanelInitFailed;
         return r;
     }
 
     pub fn deinit(r: *Renderer) void {
         if (r.device) |dev| {
             _ = c.vkDeviceWaitIdle(dev);
+            c.panelShutdown();
             for (&r.frames) |*f| {
                 c.vkDestroySemaphore(dev, f.image_available, null);
                 c.vkDestroyFence(dev, f.in_flight, null);
@@ -590,6 +592,7 @@ pub const Renderer = struct {
         const offset: c.VkDeviceSize = 0;
         c.vkCmdBindVertexBuffers(cmd, 0, 1, &f.buffer, &offset);
         c.vkCmdDraw(cmd, @intCast(count), 1, 0, 0);
+        c.panelDraw(cmd);
         c.vkCmdEndRendering(cmd);
 
         const to_present = barrier(r.images[image_index], color_stage, color_write, c.VK_PIPELINE_STAGE_2_NONE, 0, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);

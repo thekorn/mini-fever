@@ -47,8 +47,10 @@ pub fn main() !void {
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;
 
-        const pointer = cursorOnBoard(window);
-        const over_map = scene.overMap(pointer);
+        const board = boardInput(window);
+        const pointer = board.pointer;
+        const captured = c.panelFrame(board.header_bottom);
+        const over_map = !captured and scene.overMap(pointer);
         const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
         const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
         if (keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0)) == .pressed) camera = .{};
@@ -59,7 +61,7 @@ pub fn main() !void {
         const hover = if (over_map) world.stationAt(cursor, scene.pick_radius) else null;
 
         // Choose the gesture once, so passing over a station never steals a pan.
-        if (left == .pressed and pan_from == null) drag_from = hover;
+        if (over_map and left == .pressed and pan_from == null) drag_from = hover;
         if (over_map and (middle == .pressed or (left == .pressed and hover == null))) pan_from = pointer;
         if (pan_from != null) pan_from = if (buttons.down[2] or (buttons.down[0] and drag_from == null)) pointer else null;
         if (left == .released) {
@@ -112,7 +114,7 @@ const Edges = struct {
 };
 
 /// Undo the window fit and centering before applying the inverse camera.
-fn cursorOnBoard(window: *c.GLFWwindow) sim.Vec2 {
+fn boardInput(window: *c.GLFWwindow) struct { pointer: sim.Vec2, header_bottom: f32 } {
     var x: f64 = 0;
     var y: f64 = 0;
     c.glfwGetCursorPos(window, &x, &y);
@@ -122,5 +124,8 @@ fn cursorOnBoard(window: *c.GLFWwindow) sim.Vec2 {
     const size = sim.Vec2{ @floatFromInt(@max(w, 1)), @floatFromInt(@max(h, 1)) };
     const scale = @min(size[0] / sim.world_size[0], size[1] / sim.world_size[1]);
     const offset = (size - sim.world_size * sim.splat(scale)) * sim.splat(0.5);
-    return (sim.Vec2{ @floatCast(x), @floatCast(y) } - offset) / sim.splat(scale);
+    return .{
+        .pointer = (sim.Vec2{ @floatCast(x), @floatCast(y) } - offset) / sim.splat(scale),
+        .header_bottom = offset[1] + scene.top_bar * scale,
+    };
 }

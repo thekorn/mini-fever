@@ -57,7 +57,7 @@ fn canStartAt(w: *const sim.World, i: usize) bool {
 
 const station_size = 15;
 pub const pick_radius = 34;
-const top_bar = 56;
+pub const top_bar = 56;
 const bottom_bar = 52;
 
 pub fn overMap(p: Vec2) bool {

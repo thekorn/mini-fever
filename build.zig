@@ -28,10 +28,27 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .link_libcpp = true,
         .imports = &.{.{ .name = "c", .module = c.createModule() }},
     });
     exe_mod.linkSystemLibrary("glfw", .{});
     exe_mod.linkSystemLibrary("vulkan", .{});
+
+    const imgui = b.dependency("imgui", .{});
+    exe_mod.addIncludePath(imgui.path(""));
+    exe_mod.addCMacro("GLFW_INCLUDE_NONE", "1");
+    exe_mod.addCSourceFiles(.{
+        .root = imgui.path(""),
+        .files = &.{
+            "imgui.cpp",
+            "imgui_draw.cpp",
+            "imgui_tables.cpp",
+            "imgui_widgets.cpp",
+            "backends/imgui_impl_glfw.cpp",
+            "backends/imgui_impl_vulkan.cpp",
+        },
+    });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/panel.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
     for ([_][]const u8{ "flat.vert", "flat.frag" }) |name| {

@@ -8,6 +8,10 @@
             .url = "git+https://github.com/KurtWagner/zlinter#13c9aa94ce82d060af66f72dc9b69cc3afc0ea3d",
             .hash = "zlinter-0.0.1-OjQ08b1sFgBvVWCbfIWjwfgKw7zQ9FjKOWOeuZIj6X0z",
         },
+        .imgui = .{
+            .url = "https://github.com/ocornut/imgui/archive/refs/tags/v1.92.8.tar.gz",
+            .hash = "N-V-__8AAKBCdwB2ORnA19yAaaCihr6odBLQztrMOoCs8Q7s",
+        },
     },
     .paths = .{
         "build.zig",

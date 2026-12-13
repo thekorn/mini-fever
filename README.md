@@ -67,6 +67,7 @@ The icons beside each train show its separate wagon: a person for each worker, a
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
 - Space pauses, R starts a new game, and Esc quits.
+- Click the arrow next to Developer to collapse or reopen the FPS counter. It keeps measuring frames while the game is paused.
 
 The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
 
@@ -77,6 +78,7 @@ The header counts delivered passengers and, in amber, passengers who gave up bec
 - `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.
 - `src/scene.zig` turns the world into colored triangles in the signal board style.
 - `src/font.zig` is the stroke font used for station names and the header and footer.
-- `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA, one draw per frame). Each shape gets its own depth, so translucent glows blend once.
+- `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA). Each shape gets its own depth, so translucent glows blend once.
+- `src/panel.cpp` draws the developer panel with Dear ImGui and its GLFW and Vulkan backends.
 - `src/main.zig` opens the GLFW window and handles input.
 - `shaders/` holds the GLSL shaders, compiled to SPIR-V by `glslc` during `zig build`.
