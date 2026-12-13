@@ -404,7 +404,11 @@ pub const Scene = struct {
         s.shape(st.shape, st.pos, r * 0.58, casing);
         switch (st.shape) {
             .mine => s.shape(.mine, st.pos, 5, amber),
-            .factory => s.loadIcon(.goods, st.pos),
+            .factory => if (w.industry.making()) {
+                s.drawFactoryGears(st.pos, w.industry.factory_time);
+            } else {
+                s.loadIcon(.goods, st.pos);
+            },
             .square => s.roundRect(st.pos, .{ 1, 0 }, r * 0.3, r * 0.3, 1.5, coral),
             else => s.shape(st.shape, st.pos, r * 0.24, white),
         }
@@ -479,6 +483,27 @@ pub const Scene = struct {
             const row: f32 = @floatFromInt(k / 6);
             const first = center - Vec2{ half_len - 14.5, half_height - 11 };
             s.shape(dest, first + Vec2{ col * 15, row * 15 }, 5, white);
+        }
+    }
+
+    fn drawFactoryGears(s: *Scene, p: Vec2, elapsed: f32) void {
+        const turn = std.math.tau * elapsed / economy.factory_seconds;
+        s.shape(.factory, p, 21, fade(mint, 0.18 + 0.08 * @sin(3 * turn)));
+        s.shape(.factory, p, station_size, mint);
+        s.shape(.factory, p, 12.5, casing);
+
+        // Offset the second wheel by half a tooth so the teeth mesh as they turn.
+        const pitch: f32 = std.math.tau / 8.0;
+        for ([_]f32{ -7, 7 }, [_]f32{ turn, pitch / 2 - turn }) |x, angle| {
+            const hub = p + Vec2{ x, 0 };
+            const color = if (x < 0) white else mint;
+            s.disc(hub, 5.6, color);
+            for (0..8) |i| {
+                const a = angle + @as(f32, @floatFromInt(i)) * pitch;
+                const dir = Vec2{ @cos(a), @sin(a) };
+                s.box(hub + dir * splat(6), dir, 1.9, 1.2, color);
+            }
+            s.disc(hub, 2.5, casing);
         }
     }
 
