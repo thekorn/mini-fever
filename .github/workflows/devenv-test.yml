@@ -27,4 +27,9 @@ jobs:
           echo /run/current-system/sw/bin >> "$GITHUB_PATH"
           echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
       - name: Run devenv test
-        run: nix run nixpkgs#devenv -- test
+        # The runner clears HOME and the checkout but keeps CI_CACHE_DIR per repo.
+        run: |
+          export XDG_CACHE_HOME="${CI_CACHE_DIR:?}/cache"
+          export ZIG_GLOBAL_CACHE_DIR="$CI_CACHE_DIR/zig-global"
+          export ZIG_LOCAL_CACHE_DIR="$CI_CACHE_DIR/zig-local"
+          nix run --inputs-from . nixpkgs#devenv -- test
