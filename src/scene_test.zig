@@ -15,6 +15,37 @@ const map_center = view.map_center;
 const amber = view.amber;
 const mint = view.mint;
 
+test "title buttons keep the press on its original control across resizes" {
+    const ui = @import("ui.zig");
+    var controls = ui.Ui{};
+    var vertices: [8192]Vertex = undefined;
+    const first = ui.Button{
+        .label = "Play",
+        .area = .{ .min = .{ -100, 300 }, .size = .{ 200, 60 } },
+        .ink = view.background,
+        .face = mint,
+        .hover = amber,
+    };
+    var second = first;
+    second.label = "More";
+    second.area.min[1] = 400;
+    // A 480x480 window fits the design at half size, with 60 pixels above it.
+    const Step = struct { window: Vec2, pointer: Vec2, edge: ui.Edge, clicked: bool = false };
+    for ([_]Step{
+        .{ .window = board_size, .pointer = .{ 640, 310 }, .edge = .pressed },
+        .{ .window = .{ 480, 480 }, .pointer = .{ 240, 270 }, .edge = .released },
+        .{ .window = .{ 480, 480 }, .pointer = .{ 290, 210 }, .edge = .pressed },
+        .{ .window = .{ 480, 480 }, .pointer = .{ 240, 210 }, .edge = .released },
+        .{ .window = board_size, .pointer = .{ 640, 310 }, .edge = .pressed },
+        .{ .window = .{ 480, 480 }, .pointer = .{ 190, 210 }, .edge = .released, .clicked = true },
+    }) |step| {
+        var drawing = Scene{ .vertices = &vertices };
+        _ = controls.begin(&drawing, step.window, .{ 960, 720 }, step.pointer, step.edge);
+        try std.testing.expectEqual(step.clicked, controls.button(&drawing, first));
+        try std.testing.expect(!controls.button(&drawing, second));
+    }
+}
+
 test "map picking excludes the bars and the far board edge" {
     try std.testing.expect(overMap(.{ 0, 56 }));
     try std.testing.expect(overMap(.{ 1279, 667 }));

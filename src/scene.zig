@@ -22,7 +22,7 @@ pub const bottom_bar = board.bottom_bar;
 pub const map_center = board.map_center;
 const map_size = board.map_size;
 
-fn rgb(hex: u24) Color {
+pub fn rgb(hex: u24) Color {
     return .{
         @as(f32, @floatFromInt(hex >> 16)) / 255,
         @as(f32, @floatFromInt((hex >> 8) & 0xff)) / 255,
@@ -31,7 +31,7 @@ fn rgb(hex: u24) Color {
     };
 }
 
-fn fade(color: Color, a: f32) Color {
+pub fn fade(color: Color, a: f32) Color {
     return .{ color[0], color[1], color[2], a };
 }
 
@@ -145,29 +145,67 @@ pub const Scene = struct {
         if (round) for (points) |p| s.rawDisc(p, width / 2, color);
     }
 
-    fn polyline(s: *Scene, points: []const Vec2, width: f32, color: Color) void {
+    pub fn polyline(s: *Scene, points: []const Vec2, width: f32, color: Color) void {
         s.layer();
         s.rawPolyline(points, width, color, true);
     }
 
-    fn disc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
+    pub fn disc(s: *Scene, center: Vec2, radius: f32, color: Color) void {
         s.layer();
         s.rawDisc(center, radius, color);
     }
 
-    fn box(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
+    pub fn box(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, color: Color) void {
         s.layer();
         s.rawBox(center, dir, half_len, half_width, color);
     }
 
     /// A convex polygon, filled as a fan from its first point.
-    fn polygon(s: *Scene, points: []const Vec2, color: Color) void {
+    pub fn polygon(s: *Scene, points: []const Vec2, color: Color) void {
         s.layer();
         for (2..points.len) |i| s.triangle(points[0], points[i - 1], points[i], color);
     }
 
+    /// A rectangle with colors clockwise from the top left.
+    pub fn gradient(s: *Scene, min: Vec2, size: Vec2, colors: [4]Color) void {
+        if (s.len + 6 > s.vertices.len) return;
+        const max = min + size;
+        const start = s.len;
+        s.polygon(&.{ min, .{ max[0], min[1] }, max, .{ min[0], max[1] } }, colors[0]);
+        for (s.vertices[start..s.len], [_]usize{ 0, 1, 2, 0, 2, 3 }) |*v, i| v.color = colors[i];
+    }
+
+    fn orientation(a: Vec2, b: Vec2, c: Vec2) f32 {
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    }
+
+    /// Clip ears from a simple clockwise outline in screen coordinates.
+    pub fn concave(s: *Scene, outline: []const Vec2, color: Color) void {
+        var storage: [64]Vec2 = undefined;
+        var points = storage[0..outline.len];
+        @memcpy(points, outline);
+        s.layer();
+        while (points.len > 3) {
+            const n = points.len;
+            next: for (points, 0..) |b, i| {
+                const a = points[(i + n - 1) % n];
+                const c = points[(i + 1) % n];
+                if (orientation(a, b, c) <= 0) continue;
+                for (points, 0..) |p, j| {
+                    if (j == i or j == (i + n - 1) % n or j == (i + 1) % n) continue;
+                    if (orientation(a, b, p) >= 0 and orientation(b, c, p) >= 0 and orientation(c, a, p) >= 0) continue :next;
+                }
+                s.triangle(a, b, c, color);
+                std.mem.copyForwards(Vec2, points[i .. n - 1], points[i + 1 ..]);
+                points = points[0 .. n - 1];
+                break;
+            } else return;
+        }
+        s.triangle(points[0], points[1], points[2], color);
+    }
+
     /// A rounded rectangle centered on `center` with its long side along the unit vector `dir`.
-    fn roundRect(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, radius: f32, color: Color) void {
+    pub fn roundRect(s: *Scene, center: Vec2, dir: Vec2, half_len: f32, half_width: f32, radius: f32, color: Color) void {
         const r = @min(radius, @min(half_len, half_width));
         const across = Vec2{ -dir[1], dir[0] };
         const corners = [4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
@@ -204,7 +242,7 @@ pub const Scene = struct {
     }
 
     /// Draws `text` in capitals with its cap line at `top`; `x` is the left, center, or right edge.
-    fn text(s: *Scene, str: []const u8, x: f32, top: f32, style: TextStyle) void {
+    pub fn text(s: *Scene, str: []const u8, x: f32, top: f32, style: TextStyle) void {
         if (style.halo) {
             var under = style;
             under.halo = false;

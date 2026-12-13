@@ -66,6 +66,7 @@ pub const Renderer = struct {
     frame: usize = 0,
     /// Set when the window was resized, so the swapchain is rebuilt before the next frame.
     resized: bool = false,
+    panel_ready: bool = false,
 
     pub fn init(window: *c.GLFWwindow) !Renderer {
         var r: Renderer = .{ .window = window };
@@ -77,8 +78,14 @@ pub const Renderer = struct {
         try r.createSwapchain();
         try r.createPipeline();
         try r.createFrames();
-        if (!c.panelInit(window, r.instance, r.physical, r.device, r.queue_family, r.queue, frames_in_flight, r.format, depth_format, r.samples)) return error.PanelInitFailed;
         return r;
+    }
+
+    /// Wait until play starts so ImGui never queues title screen input.
+    pub fn ensurePanel(r: *Renderer) !void {
+        if (r.panel_ready) return;
+        if (!c.panelInit(r.window, r.instance, r.physical, r.device, r.queue_family, r.queue, frames_in_flight, r.format, depth_format, r.samples)) return error.PanelInitFailed;
+        r.panel_ready = true;
     }
 
     pub fn deinit(r: *Renderer) void {
@@ -592,7 +599,7 @@ pub const Renderer = struct {
         const offset: c.VkDeviceSize = 0;
         c.vkCmdBindVertexBuffers(cmd, 0, 1, &f.buffer, &offset);
         c.vkCmdDraw(cmd, @intCast(count), 1, 0, 0);
-        c.panelDraw(cmd);
+        if (r.panel_ready) c.panelDraw(cmd);
         c.vkCmdEndRendering(cmd);
 
         const to_present = barrier(r.images[image_index], color_stage, color_write, c.VK_PIPELINE_STAGE_2_NONE, 0, c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);

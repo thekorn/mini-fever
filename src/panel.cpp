@@ -48,15 +48,6 @@ static void beginFrame() {
     ImGui::NewFrame();
 }
 
-bool drawTitle();
-
-bool titleFrame() {
-    beginFrame();
-    bool start = drawTitle();
-    ImGui::Render();
-    return start;
-}
-
 bool panelFrame(float headerBottom, bool *addBudget, int *volume, bool *muted) {
     beginFrame();
     const auto &io = ImGui::GetIO();

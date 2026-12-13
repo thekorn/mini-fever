@@ -12,6 +12,8 @@ const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
 const Server = @import("debug_server.zig").Server;
 const audio = @import("audio.zig");
+const ui = @import("ui.zig");
+const title = @import("title.zig");
 
 var player = @import("Player.zig"){};
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
@@ -73,6 +75,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var buttons = Edges{};
     var keys = Edges{};
     var shown_score: ?[2]u32 = null;
+    var title_ui = ui.Ui{};
+    const hand = c.glfwCreateStandardCursor(c.GLFW_POINTING_HAND_CURSOR);
+    defer c.glfwDestroyCursor(hand);
     var last = c.glfwGetTime();
 
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
@@ -96,11 +101,16 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         if (!playing) {
             scroll = 0;
-            playing = c.titleFrame();
-            try renderer.draw(&.{}, scene.board_size, scene.background);
+            const pointer = windowPointer(window);
+            var drawing = scene.Scene{ .vertices = &vertex_storage };
+            const size = title_ui.begin(&drawing, pointer.window, title.design, pointer.at, left);
+            playing = title.draw(&drawing, &title_ui, size, @floatCast(now));
+            c.glfwSetCursor(window, if (title_ui.hand and !playing) hand else null);
+            try renderer.draw(drawing.items(), size, title.background);
             continue;
         }
 
+        try renderer.ensurePanel();
         const board = boardInput(window);
         const pointer = board.pointer;
         var add_budget = false;
@@ -172,10 +182,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const score = [2]u32{ world.delivered, world.missed };
         if (shown_score == null or !std.mem.eql(u32, &shown_score.?, &score)) {
             shown_score = score;
-            var title: [128]u8 = undefined;
-            const text = std.mem.print(title[0 .. title.len - 1], "mini fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
-            title[text.len] = 0;
-            c.glfwSetWindowTitle(window, &title);
+            var caption: [128]u8 = undefined;
+            const text = std.mem.print(caption[0 .. caption.len - 1], "mini fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
+            caption[text.len] = 0;
+            c.glfwSetWindowTitle(window, &caption);
         }
 
         if (live.dir.len != 0) live.poll();
@@ -194,7 +204,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 const Edges = struct {
     down: [8]bool = @splat(false),
 
-    fn update(e: *Edges, slot: usize, state: c_int) enum { none, pressed, released } {
+    fn update(e: *Edges, slot: usize, state: c_int) ui.Edge {
         const was = e.down[slot];
         e.down[slot] = state == c.GLFW_PRESS;
         if (e.down[slot] == was) return .none;
@@ -202,19 +212,25 @@ const Edges = struct {
     }
 };
 
-/// Undo the window fit and centering before applying the inverse camera.
-fn boardInput(window: *c.GLFWwindow) struct { pointer: sim.Vec2, header_bottom: f32 } {
+/// The cursor and the window size, both in window coordinates.
+fn windowPointer(window: *c.GLFWwindow) struct { at: sim.Vec2, window: sim.Vec2 } {
     var x: f64 = 0;
     var y: f64 = 0;
     c.glfwGetCursorPos(window, &x, &y);
     var w: c_int = 0;
     var h: c_int = 0;
     c.glfwGetWindowSize(window, &w, &h);
-    const size = sim.Vec2{ @floatFromInt(@max(w, 1)), @floatFromInt(@max(h, 1)) };
+    return .{ .at = .{ @floatCast(x), @floatCast(y) }, .window = .{ @floatFromInt(@max(w, 1)), @floatFromInt(@max(h, 1)) } };
+}
+
+/// Undo the window fit and centering before applying the inverse camera.
+fn boardInput(window: *c.GLFWwindow) struct { pointer: sim.Vec2, header_bottom: f32 } {
+    const pointer = windowPointer(window);
+    const size = pointer.window;
     const scale = @min(size[0] / scene.board_size[0], size[1] / scene.board_size[1]);
     const offset = (size - scene.board_size * sim.splat(scale)) * sim.splat(0.5);
     return .{
-        .pointer = (sim.Vec2{ @floatCast(x), @floatCast(y) } - offset) / sim.splat(scale),
+        .pointer = (pointer.at - offset) / sim.splat(scale),
         .header_bottom = offset[1] + scene.top_bar * scale,
     };
 }

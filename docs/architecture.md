@@ -37,10 +37,10 @@ Extending a line uses the same `connect` call but requires an existing end and a
 
 | Stage | Native (`zig build run`) | Browser (`zig build web`) |
 | --- | --- | --- |
-| Start | [main.zig](../src/main.zig) opens a GLFW window. Until play starts, [titleFrame](../src/panel.cpp) calls [drawTitle](../src/title.cpp) in ImGui and the host submits no board vertices. | [index.html](../web/index.html) and [game.js](../web/game.js) start the game in the tab. [web.zig](../src/web.zig) holds the world in WebAssembly memory. |
+| Start | [main.zig](../src/main.zig) opens a GLFW window. [title.zig](../src/title.zig) draws the animated bay with scene primitives. [ui.zig](../src/ui.zig) draws Start Game and handles pointer input in the same coordinates. | [index.html](../web/index.html) and [game.js](../web/game.js) start the game in the tab. [web.zig](../src/web.zig) holds the world in WebAssembly memory. |
 | Drive a frame | The loop polls GLFW and detects presses and releases by comparing button states. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the clock for `frame(dt)`. |
 | Build geometry | [frame.draw](../src/frame.zig) calls `drawWorld`, sets the background and returns the vertex count. | `frame` calls `drawWorld` directly and returns the count. `vertexData()` exposes the buffer address. |
-| Present | [vk.zig](../src/vk.zig) copies the vertices, records the Vulkan draw, adds the native UI and presents the image. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
+| Present | [vk.zig](../src/vk.zig) submits the vertices to Vulkan for both screens. Once play starts, ImGui draws the [Developer panel](../src/panel.cpp) over the board. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
 
 The two hosts translate input separately. A new shortcut needs handling in both. Keeping its rule in `World` lets [simulation tests](../src/sim_test.zig) exercise the same behavior without a window or graphics device.
 
