@@ -46,7 +46,7 @@ def discover() -> Path:
             continue
     if not paths:
         raise RuntimeError(
-            "No game socket found. Launch with MINI_FEVER_DEBUG=1 zig build run."
+            "No game socket found. Run zig build run without MINI_FEVER_DEBUG=0."
         )
     if len(paths) > 1:
         raise RuntimeError(

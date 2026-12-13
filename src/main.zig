@@ -10,6 +10,11 @@ const Server = @import("debug_server.zig").Server;
 
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
 var scroll: f32 = 0;
+var quitting = std.atomic.Value(bool).init(false);
+
+fn requestExit(_: std.posix.SIG) callconv(.c) void {
+    quitting.store(true, .monotonic);
+}
 
 fn onScroll(_: ?*c.GLFWwindow, _: f64, y: f64) callconv(.c) void {
     scroll += @floatCast(y);
@@ -35,8 +40,16 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (!c.musicInit()) std.log.warn("Audio unavailable, continuing without music", .{});
     defer c.musicShutdown();
 
+    // Leave cleanup to the game loop so terminal exits also remove the socket.
+    const action: std.posix.Sigaction = .{
+        .handler = .{ .handler = requestExit },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |sig| std.posix.sigaction(sig, &action, null);
+
     const debug = init.environ.getPosix("MINI_FEVER_DEBUG") orelse "";
-    var server: ?Server = if (std.mem.eql(u8, debug, "1")) try Server.init() else null;
+    var server: ?Server = if (std.mem.eql(u8, debug, "0")) null else try Server.init();
     defer if (server) |*s| s.deinit();
 
     var world = sim.World.init(c.glfwGetTimerValue());
@@ -53,7 +66,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var shown_score: ?[2]u32 = null;
     var last = c.glfwGetTime();
 
-    while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
+    while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
         if (server) |*s| s.poll(&world, &paused, &playing, &music);
         defer c.musicVolume(music.gain());

@@ -47,6 +47,13 @@ test "music commands work on the title screen and preserve volume while muted" {
     try std.testing.expectEqual(37, music.gain());
 }
 
+test "closing the debug server removes its socket and private directory" {
+    var server = try Server.init();
+    server.deinit();
+    try std.testing.expectEqual(.NOENT, c.errno(c.access(@ptrCast(&server.addr.path), 0)));
+    try std.testing.expectEqual(.NOENT, c.errno(c.access(&server.dir, 0)));
+}
+
 test "debug stream sends a snapshot before applying a split command" {
     var server = try Server.init();
     defer server.deinit();

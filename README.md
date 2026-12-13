@@ -85,7 +85,7 @@ The header counts delivered passengers and, in amber, passengers who gave up bec
 
 ### Live debugging on Linux and macOS
 
-In the dev shell, run `MINI_FEVER_DEBUG=1 zig build run`. Copy the path printed after `Debug socket:` into a second terminal. For example:
+Run `zig build run` in the dev shell. The private debug socket is enabled by default. Only `MINI_FEVER_DEBUG=0 zig build run` disables it. Copy the path printed after `Debug socket:` into a second terminal. For example:
 
 ```sh
 ./zig-out/bin/mini-fever-debug /tmp/mini-fever.9lwe86/debug.sock | tee game.jsonl
@@ -111,11 +111,11 @@ This restores playback at 35%. `{"command":"start"}` leaves the title screen, li
 
 `add_budget` uses the Developer button’s fixed +1000, even while paused. A reply such as `{"ok":"pause"}` confirms the command. Malformed requests or extra fields return `InvalidRequest`; unknown names return `UnknownCommand`. Ctrl+D ends the session. Reconnect with the same path to get fresh state.
 
-The game opens no network port. Each opted-in run creates its own private directory (mode 0700) and removes it on normal exit. Only one client controls the game at a time. A new connection replaces the previous one. The game handles at most one command per frame and disconnects clients that fill the output buffer or send more than 511 bytes before a newline.
+The game opens no network port. It creates each socket in its own private directory (mode 0700) and removes both on exit, including Ctrl+C. Only one client controls the game at a time. A new connection replaces the previous one. The game handles at most one command per frame and disconnects clients that fill the output buffer or send more than 511 bytes before a newline.
 
 ### Connect an agent with MCP
 
-Run `MINI_FEVER_DEBUG=1 zig build run` in the dev shell. Give your MCP client access to [uv](https://docs.astral.sh/uv/) on the same machine. `uv` installs the Python MCP SDK on first use.
+Run `zig build run` in the dev shell. Give your MCP client access to [uv](https://docs.astral.sh/uv/) on the same machine. `uv` installs the Python MCP SDK on first use.
 
 **Amp** discovers the `controlling-mini-fever` skill in this repository. Ask “How many passengers are waiting in my running Mini Fever game?” The skill supplies the server configuration, so you can skip the JSON below.
 
