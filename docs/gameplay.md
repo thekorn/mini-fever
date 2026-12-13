@@ -1,0 +1,43 @@
+# Playing Mini Fever
+
+Mini Fever draws on Transport Fever's networks and Mini Metro's schematic style. The map looks like a signal board after dark, with glowing routes against a navy landscape.
+
+## Towns and passengers
+
+Each new game generates a landscape from elevation. You might get an inland lake district, a peninsula or a chain of islands. Rivers can join on the way to a lake or the sea, and some regions have no rivers at all. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
+
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. A town sends passengers once the line serves it, and only toward town shapes the line reaches. Passengers wait on the small board above each city and get off at the next city matching their shape.
+
+## Freight and income
+
+Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. When storage fills, production waits for a pickup.
+
+A train heading toward the next destination waits for a shift already in progress if no stock is ready. Press **F** to switch the line to ready only: its trains still drop off workers and ore and load stock that is ready, but never hold for a shift. Press F again to wait for freight. The footer shows the setting and where a train is holding.
+
+The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
+
+You start with **2,000**. Track costs 1 per map unit along the bends, rounded up for each new connection. Each train costs 500. Drag onto a station to preview the price in the footer before releasing. Opening a line includes its first train. The four stops above cost at most 1,700 altogether, leaving at least 300. Removing a line gives no refund.
+
+Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a city. Ore earns nothing on its own. If you run short, wait for deliveries, restart with R, or click **Budget +1000** in the Developer panel, even while paused.
+
+## Controls
+
+- Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
+- Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
+- Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
+- Hold Shift and drag from a station at either end of T1 to a station the line doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims.
+- Press T to add a train to T1, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
+- Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
+- Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
+- Press F to switch the line between waiting for freight and ready only. The footer shows the current setting.
+- Space pauses, R starts a new game, and Esc quits.
+- Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
+- Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.
+
+## Town growth and crowding
+
+Each passenger who arrives gives the town one point of light, and each crate of goods gives four. A lit town glows amber, and the glow widens at 30, 90, 200 and 400 points, which are levels 2 to 5. A town sends more passengers with each level, from about 18 a minute at level 1 to 41 at level 5.
+
+As a station fills up, its board turns amber and then coral, and a coral halo grows around it. A passenger turned away at a full board takes one point of light back, and a town that no line serves loses a point every five seconds.
+
+The header adds up the levels of every lit town. Beside it, in amber, it counts passengers who gave up because their station was full or their line was removed. The footer says what each train is doing and how many riders it carries. The window title counts delivered passengers and those who gave up.
