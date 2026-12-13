@@ -1,0 +1,13 @@
+.{
+    .name = .mini_fever,
+    .version = "0.0.0",
+    .fingerprint = 0xfdb3cf183acc7cfb,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "shaders",
+    },
+}

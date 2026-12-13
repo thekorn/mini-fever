@@ -29,3 +29,30 @@ With [direnv](https://direnv.net), run `direnv allow` once and the shell loads w
 On Linux the shell adds mesa's lavapipe software driver next to your system's GPU drivers, so Vulkan works even on machines without a GPU. On a headless box, run the game under a virtual display with `xvfb-run -a zig build run`. Run `vulkaninfo --summary` to see which devices the loader finds. On macOS the shell uses MoltenVK.
 
 Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so the loader can find them.
+
+## Playing
+
+mini-fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer.
+
+```sh
+zig build run
+```
+
+The map has two stations, a circle and a square. Passengers appear at each station as small shapes and want to travel to the station with that shape.
+
+- Press the mouse on one station, drag to the other, and release to build a line. A train starts at the station you dragged from.
+- The train stops at each end, drops off riders bound for that station, picks up to six waiting passengers, and drives to the other end.
+- Right-click the line or press Backspace to remove it. Passengers on board give up.
+- Space pauses, R starts a new game, and Esc quits.
+
+The big number at the top left counts delivered passengers. The grey number under it counts passengers who gave up, because their station was full or their line was removed. A red halo grows around a station as it fills up. Passengers arrive faster as time goes on. The window title shows both counts too.
+
+`zig build test` runs the simulation tests, which need no GPU or display.
+
+### Code layout
+
+- `src/sim.zig` holds the game rules: stations, passengers, the line, and the train. It has no graphics code.
+- `src/scene.zig` turns the world into colored triangles.
+- `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA, one draw per frame).
+- `src/main.zig` opens the GLFW window and handles input.
+- `shaders/` holds the GLSL shaders, compiled to SPIR-V by `glslc` during `zig build`.
