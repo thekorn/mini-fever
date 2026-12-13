@@ -4,14 +4,14 @@ Mini Fever is a small railway game built in Zig. Draw tracks across a new landsc
 
 ## Get started
 
+**[Build your first railway](docs/getting-started.md)** with a step-by-step guide and screenshots from a game.
+
 With [Nix and devenv installed](docs/development.md), run these commands from the repository root on Linux or macOS:
 
 ```sh
 devenv shell
 zig build run
 ```
-
-Choose **Start Game**, then drag from **Pine End** to **Millbank** to launch your first train. Drag from either end to extend the line. Press **0** to see the whole region or **Space** to pause.
 
 ## Guides
 
