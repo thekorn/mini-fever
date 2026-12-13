@@ -40,7 +40,7 @@ Extending a line uses the same `connect` call but requires an existing end and a
 | Stage | Native (`zig build run`) | Browser (`zig build web`) |
 | --- | --- | --- |
 | Start | [main.zig](../src/main.zig) passes the GLFW window size, clock and pointer to the title screen. | [game.js](../web/game.js) calls `titleFrame` in [web.zig](../src/web.zig). `titleLayout` positions a transparent [HTML button](../web/index.html) over the Zig control for keyboard and screen reader access. |
-| Drive a frame | The loop polls GLFW and detects presses and releases by comparing button states. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the elapsed seconds for `frame`. |
+| Drive a frame | GLFW callbacks queue presses and releases with their pointer positions and modifiers. [Game](../src/Game.zig) applies them in order. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the elapsed seconds for `frame`. |
 | Build geometry | [Frame.draw](../src/Frame.zig) calls `drawWorld`, sets the background and returns the vertex count. | `frame` calls `drawWorld` directly and returns the count. `vertexData()` exposes the buffer address. |
 | Present | [vk.zig](../src/vk.zig) submits the vertices to Vulkan for both screens. It initializes ImGui on the first gameplay frame and submits the panel after the board. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
 
