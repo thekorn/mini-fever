@@ -31,9 +31,8 @@ pub const min_dwell = 0.8;
 /// Trains stop this far along the line from a station's center, so the station stays visible.
 pub const platform_gap = 52.0;
 pub const max_stations = 8;
-pub const max_trains = 2;
-/// A line this long runs a second train, starting from the far end.
-pub const second_train_stops = 3;
+/// Most trains the player can run on one line.
+pub const max_trains = 3;
 /// Share of an even spacing a train waits for at the end of the line before leaving.
 pub const headway_share = 0.85;
 
@@ -296,12 +295,6 @@ pub const World = struct {
                 t.from += shift;
             }
         }
-        if (line.len >= second_train_stops and w.train_count < max_trains) {
-            // The new train starts at the last stop heading back, opposite the first one.
-            const last = line.len - 1;
-            w.trains[w.train_count] = .{ .stop = last, .dir = -1, .dist = line.platform(last, 1) };
-            w.train_count += 1;
-        }
         return true;
     }
 
@@ -311,6 +304,36 @@ pub const World = struct {
         for (w.trains[0..w.train_count]) |t| w.missed += @intCast(t.riders.len);
         w.train_count = 0;
         w.line = null;
+    }
+
+    /// Adds a train to the line, up to `max_trains`. It waits at whichever platform, in
+    /// whichever direction, is furthest around the round trip from the trains already running.
+    pub fn addTrain(w: *World) bool {
+        const line = &(w.line orelse return false);
+        if (w.train_count == max_trains) return false;
+        const round_trip = 2 * line.route.totalLength();
+        var best: Train = .{};
+        var best_gap: f32 = -1;
+        for (0..line.len) |i| for ([_]i8{ 1, -1 }) |dir| {
+            // A train leaves an end only away from it.
+            if ((i == 0 and dir < 0) or (i == line.len - 1 and dir > 0)) continue;
+            // It stands where a train coming the other way into an end, or the same way
+            // through a middle stop, would have halted.
+            const came = if (i == 0 or i == line.len - 1) -dir else dir;
+            const c: Train = .{ .stop = i, .dir = dir, .dist = line.platform(i, came) };
+            var gap = round_trip;
+            for (w.trainSlice()) |*t| {
+                const d = @abs(cyclePosition(line, &c) - cyclePosition(line, t));
+                gap = @min(gap, @min(d, round_trip - d));
+            }
+            if (gap > best_gap) {
+                best = c;
+                best_gap = gap;
+            }
+        };
+        w.trains[w.train_count] = best;
+        w.train_count += 1;
+        return true;
     }
 
     pub fn trainSlice(w: *const World) []const Train {
@@ -532,6 +555,7 @@ test "the train stops at a middle station and only takes passengers going its wa
     for ([_]Shape{ .circle, .triangle }) |dest| w.stations[1].waiting.push(dest);
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
+    try std.testing.expect(w.addTrain());
 
     // The second train starts at Highmoor, so it reaches Millbank first, heading for Pine End:
     // it takes the circle passenger and leaves the triangle one for the train going the other way.
@@ -558,17 +582,27 @@ test "the train stops at a middle station and only takes passengers going its wa
     for (w.trainSlice()) |t| try std.testing.expectEqual(0, t.riders.len);
 }
 
-test "a second train joins at the far end when the line reaches three stops" {
+test "the player adds trains up to the limit, each starting in the biggest gap" {
     var w = quietWorld();
+    try std.testing.expect(!w.addTrain());
     try std.testing.expect(w.connect(0, 1));
-    try std.testing.expectEqual(1, w.trainSlice().len);
     try std.testing.expect(w.connect(1, 2));
-    try std.testing.expectEqual(2, w.trainSlice().len);
-    // It waits at the Highmoor platform, facing back toward Millbank.
+    try std.testing.expectEqual(1, w.trainSlice().len);
+
+    // The first train waits at Pine End, so the second one starts at Highmoor facing back.
+    try std.testing.expect(w.addTrain());
     try std.testing.expectEqual(-1, w.trains[1].dir);
     try std.testing.expect(length(w.trainPose(1).?.pos - w.stations[2].pos) <= platform_gap + 0.01);
+    // With both ends taken, the third waits at Millbank heading out: it is 295 units around
+    // the round trip from the nearest train, while Millbank heading back is only 87 behind
+    // the Highmoor train.
+    try std.testing.expect(w.addTrain());
+    try std.testing.expectEqual(1, w.trains[2].stop);
+    try std.testing.expectEqual(1, w.trains[2].dir);
+    try std.testing.expect(!w.addTrain());
+    try std.testing.expectEqual(max_trains, w.trainSlice().len);
 
-    // Removing the line loses the riders of both trains; a new two-stop line has one train.
+    // Removing the line loses the riders of every train; a new line starts with one train.
     w.trains[0].riders.push(.square);
     w.trains[1].riders.push(.circle);
     w.disconnect();
@@ -578,17 +612,23 @@ test "a second train joins at the far end when the line reaches three stops" {
     try std.testing.expectEqual(1, w.trainSlice().len);
 }
 
-test "two trains that start together spread out around the line" {
+test "trains that start together spread out around the line" {
     var w = World.init(3);
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
+    try std.testing.expect(w.addTrain());
+    try std.testing.expect(w.addTrain());
     w.trains[1] = w.trains[0];
-    run(&w, 240);
+    w.trains[2] = w.trains[0];
+    run(&w, 300);
     const line = &w.line.?;
     const round_trip = 2 * line.route.totalLength();
-    const lead = @mod(World.cyclePosition(line, &w.trains[1]) - World.cyclePosition(line, &w.trains[0]), round_trip);
-    // Evenly spaced trains are half a round trip apart.
-    try std.testing.expect(lead > 0.3 * round_trip and lead < 0.7 * round_trip);
+    // Evenly spaced trains are a third of a round trip apart; none may be close behind another.
+    for (w.trainSlice(), 0..) |*a, i| for (w.trainSlice(), 0..) |*b, j| {
+        if (i == j) continue;
+        const d = @abs(World.cyclePosition(line, a) - World.cyclePosition(line, b));
+        try std.testing.expect(@min(d, round_trip - d) > 0.15 * round_trip);
+    };
 }
 
 fn runUntil(w: *World, comptime done: fn (*const World) bool) !void {

@@ -442,6 +442,12 @@ pub const Scene = struct {
         s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) coral else border);
         s.text("T1", 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
         s.text("Timber", 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
+        // One small train per slot: filled for each train running, outlined for each free one.
+        for (0..sim.max_trains) |k| {
+            const p = Vec2{ 163 + @as(f32, @floatFromInt(k)) * 22, mid };
+            s.roundRect(p, .{ 1, 0 }, 9, 5.5, 2.5, if (k < w.train_count) white else border);
+            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.train_count) coral else panel);
+        }
 
         const status: []const u8 = if (ui.drag_from) |from| blk: {
             const goal = if (built) "extend T1" else "open the line";
@@ -451,17 +457,19 @@ pub const Scene = struct {
             if (!canStartAt(w, from)) break :blk "Extend T1 from a station at either end";
             break :blk std.mem.print(&buf, "Drag to a station to {s}", .{goal}) catch unreachable;
         } else if (w.line) |line| blk: {
-            // One part per train, such as "To Millbank 3/6 * Boarding at Highmoor 2/6".
+            // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
             for (w.trainSlice(), 0..) |t, k| {
-                const verb = if (t.moving) "To" else "Boarding at";
+                const verb = if (t.moving) "To" else if (w.train_count == 1) "Boarding at" else "At";
                 const sep = if (k > 0) " * " else "";
                 out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
             }
             if (w.train_count == 1) out.writeAll(" aboard") catch {};
             break :blk out.buffered();
         } else "Drag between two stations to open the line";
-        s.text(status, 160, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
-        s.text("Space pause * R restart * Right-click removes line", width - 28, mid - 4, .{ .size = 8, .color = muted, .tracking = 1, .@"align" = .right });
+        s.text(status, 232, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
+        const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
+        s.text("T add train * Space pause * R restart", width - 28, mid - 10, hint);
+        s.text("Right-click or Backspace removes line", width - 28, mid + 3, hint);
     }
 };

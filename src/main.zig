@@ -57,6 +57,7 @@ pub fn main() !void {
         }
         if (keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE)) == .pressed) world.disconnect();
         if (keys.update(1, c.glfwGetKey(window, c.GLFW_KEY_SPACE)) == .pressed) paused = !paused;
+        if (keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T)) == .pressed) _ = world.addTrain();
         if (keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R)) == .pressed) {
             world = sim.World.init(c.glfwGetTimerValue());
             drag_from = null;
