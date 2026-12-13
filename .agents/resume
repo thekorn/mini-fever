@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Amp orb resume: makes login shells inside the repo load the devenv shell,
+# so agents and services get zig, glslc, Vulkan and the rest on PATH.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+marker="# mini-fever devenv shell"
+
+if ! grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
+  cat >>"$HOME/.bash_profile" <<EOF
+
+$marker
+case "\$PWD" in
+  "$repo_root" | "$repo_root"/*)
+    if [ -z "\${DEVENV_ROOT:-}" ] && [ -x "\$HOME/.nix-profile/bin/devenv" ]; then
+      eval "\$(cd "$repo_root" && "\$HOME/.nix-profile/bin/devenv" print-dev-env 2>/dev/null)" >/dev/null
+    fi
+    ;;
+esac
+EOF
+fi

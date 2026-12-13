@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Amp orb setup: installs devenv and builds the project's dev shell.
+# The orb base image already ships Nix. .agents/resume loads the shell's
+# environment into login shells.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export PATH="$HOME/.nix-profile/bin:$PATH"
+
+step() {
+  echo "==> $1"
+  SECONDS=0
+  "${@:2}"
+  echo "    done in ${SECONDS}s"
+}
+
+command -v nix >/dev/null || {
+  echo "nix is missing from this orb" >&2
+  exit 1
+}
+
+if ! command -v devenv >/dev/null; then
+  step "install devenv" nix profile add nixpkgs#devenv
+fi
+
+step "build devenv shell" devenv shell -- zig version
+
+# Fetch the codebook dictionary now so spell checks work offline later.
+# Spelling errors must not fail setup; devenv test reports them.
+step "cache codebook dictionary" devenv shell -- bash -c 'codebook-lsp lint README.md >/dev/null || true'

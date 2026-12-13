@@ -4,6 +4,9 @@ devenv.local.nix
 devenv.local.yaml
 .direnv
 
+# amp
+.amp/portals/*
+
 # zig
 .zig-cache/
 zig-out/
