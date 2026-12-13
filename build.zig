@@ -28,6 +28,11 @@ pub fn build(b: *std.Build) void {
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     web.dependOn(&b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+    web.dependOn(&b.addInstallDirectory(.{
+        .source_dir = b.path("web"),
+        .install_dir = .prefix,
+        .install_subdir = "web",
+    }).step);
 
     // GLFW, Vulkan and SDL3 headers, translated to a Zig module named "c".
     const c = b.addTranslateC(.{

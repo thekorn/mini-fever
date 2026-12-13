@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#102843"/><stop offset=".48" stop-color="#285178"/>
+      <stop offset=".7" stop-color="#ef967c"/><stop offset="1" stop-color="#091828"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#326584"/><stop offset="1" stop-color="#10263d"/>
+    </linearGradient>
+    <pattern id="stars" width="337" height="239" patternUnits="userSpaceOnUse" fill="#fef4dc">
+      <circle cx="41" cy="50" r="1.6"/><circle cx="166" cy="125" r="1"/><circle cx="293" cy="65" r="1"/>
+      <circle cx="110" cy="188" r="1.4"/><circle cx="240" cy="203" r="1"/><path d="M235 24l1 5 5 1-5 1-1 5-1-5-5-1 5-1z"/>
+    </pattern>
+    <pattern id="town" width="175" height="100" patternUnits="userSpaceOnUse">
+      <path fill="#122d45" d="M0 100V64h25V39h18V26h7v13h10v39h20V59h32V19h28v45h15V45h20v55"/>
+      <path stroke="#ffd38d" stroke-width="4" stroke-dasharray="4 7 4 17 4 12" d="M6 73h50m32-5h52m-21-38h20m-18 13h18m20 12h14M31 48h28M5 86h168"/>
+    </pattern>
+    <pattern id="bridge" width="220" height="240" patternUnits="userSpaceOnUse">
+      <path fill="#091828" d="M0 0h220v200h-22v-59a88 88 0 0 0-176 0v59H0z"/>
+      <path fill="none" stroke="#23435c" stroke-width="5" d="M15 195v-54a95 95 0 0 1 190 0v54"/>
+    </pattern>
+    <pattern id="windows" width="23" height="22" patternUnits="userSpaceOnUse">
+      <rect x="2" y="2" width="18" height="16" rx="3" fill="#ffdf9b"/>
+    </pattern>
+    <g id="car">
+      <rect x="8" y="-5" width="146" height="11" rx="5" fill="#203851"/>
+      <rect x="15" y="39" width="136" height="12" rx="6" fill="#091828"/>
+      <rect width="164" height="44" rx="6" fill="#ff755f"/>
+      <path fill="#ffb098" d="M0 6Q0 0 6 0H158Q164 0 164 6"/>
+      <rect y="9" width="164" height="23" fill="#192d42"/>
+      <rect x="10" y="10" width="144" height="21" fill="url(#windows)" transform="translate(0 -2)"/>
+      <path stroke="#fff0cf" stroke-width="3" d="M0 36h164"/>
+    </g>
+    <path id="pine" d="M0 0l-15 38h7l-14 28h10l-17 33h58L12 66h10L8 38h7z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1600v900H0z"/>
+  <path fill="url(#stars)" opacity=".7" d="M0 0h1600v460H0z"/>
+  <g fill="#ffe6ad"><circle cx="1300" cy="231" r="92" opacity=".04"/><circle cx="1300" cy="231" r="70" opacity=".08"/><circle cx="1300" cy="231" r="47"/></g>
+  <path fill="#3e6082" d="M0 339l173 104 115-40 219 127 71-18 203 72 222-66 53 12 224-135 91 42 229-152v355H0z"/>
+  <path fill="#234566" d="M0 382l213 71 124 88 85-21 251 95h283l168-71 68-5 205-99 75 7 128-72v293H0z"/>
+  <path fill="#163451" d="M0 426l271 147 237 51 580-4 303-98 209-74v213H0z"/>
+  <path fill="url(#town)" d="M0 500h1600v100H0z" transform="translate(0 54)"/>
+  <path fill="url(#water)" d="M0 654h1600v246H0z"/>
+  <path stroke="#9cc4d6" stroke-width="3" opacity=".4" stroke-dasharray="34 65 13 75 18 31" d="M0 666h1600M38 677h1540M0 829h1600M50 854h1500M0 874h1600"/>
+  <path fill="url(#bridge)" d="M0 720h1600v180H0z"/>
+  <path stroke="#091828" stroke-width="16" d="M0 720h1600"/>
+  <path stroke="#567184" stroke-width="4" d="M0 724h1600"/>
+  <g transform="translate(428 662)">
+    <use href="#car"/><use href="#car" x="169"/><use href="#car" x="338"/><use href="#car" x="507"/>
+    <path fill="#ff755f" d="M671 0h20q13 0 24 10l22 21q8 13-5 13h-61z"/>
+    <path fill="#192d42" d="M671 9h33l23 23h-56z"/><path fill="#ffdf9b" d="M680 13h21l14 14h-35z"/>
+    <path fill="#ffe7a9" opacity=".23" d="M735 36l250-24v36z"/><circle fill="#fff4c0" cx="735" cy="36" r="5"/>
+  </g>
+  <g fill="#091828">
+    <path d="M0 644l140 71 259 185H0zm1600-6-103 60-244 202h347z"/>
+    <use href="#pine" transform="translate(34 466) scale(2.5)"/><use href="#pine" transform="translate(114 563) scale(1.7)"/>
+    <use href="#pine" transform="translate(183 632) scale(1.5)"/><use href="#pine" transform="translate(258 727) scale(1.2)"/>
+    <use href="#pine" transform="translate(1552 438) scale(2.8)"/><use href="#pine" transform="translate(1479 590) scale(1.5)"/>
+    <use href="#pine" transform="translate(1416 650) scale(1.5)"/><use href="#pine" transform="translate(1360 755) scale(1.1)"/>
+  </g>
+</svg>
