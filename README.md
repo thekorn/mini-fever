@@ -54,10 +54,11 @@ mini-fever is a small transport game: an original take on Transport Fever's netw
 zig build run
 ```
 
-The map has two stations: Pine End, a circle, and Millbank, a square. Passengers wait on the small board above each station, drawn as the shape of the station they want to reach.
+The map has three stations: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each station, drawn as the shape of the station they want to reach.
 
-- Press the mouse on one station, drag to the other, and release to open the T1 Timber line. A train starts at the station you dragged from.
-- The train stops at each end, drops off riders bound for that station, picks up to six waiting passengers, and drives to the other end. Its riders show as shapes on the train.
+- Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
+- Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
+- The train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up.
 - Space pauses, R starts a new game, and Esc quits.
 

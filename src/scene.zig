@@ -42,7 +42,17 @@ const amber = rgb(0xFFC659);
 const mint = rgb(0x63DFB0);
 
 /// Station names, in the order the world creates its stations.
-const station_names = [_][]const u8{ "Pine End", "Millbank" };
+const station_names = [_][]const u8{ "Pine End", "Millbank", "Highmoor" };
+
+fn stationName(i: usize) []const u8 {
+    return if (i < station_names.len) station_names[i] else "";
+}
+
+/// Whether a drag from station `i` can build track somewhere.
+fn canStartAt(w: *const sim.World, i: usize) bool {
+    const line = w.line orelse return true;
+    return !line.has(i) or line.isEnd(i);
+}
 
 const station_size = 15;
 pub const pick_radius = 34;
@@ -227,7 +237,8 @@ pub const Scene = struct {
             const a = w.stations[from].pos;
             const target = if (ui.hover) |h| (if (h != from) w.stations[h].pos else ui.cursor) else ui.cursor;
             const preview = sim.Route.octilinear(a, target);
-            s.polyline(preview.slice(), 10, if (w.line == null) fade(coral, 0.55) else fade(muted, 0.35));
+            const valid = if (ui.hover) |h| w.canConnect(from, h) or h == from else canStartAt(w, from);
+            s.polyline(preview.slice(), 10, if (valid) fade(coral, 0.55) else fade(muted, 0.35));
         }
 
         for (w.stations[0..w.station_count], 0..) |*st, i| s.drawStation(w, st, i, ui);
@@ -266,10 +277,10 @@ pub const Scene = struct {
             }
         }
 
-        // Low town blocks around each station, kept clear of the corridor between them.
+        // Low town blocks around each station, kept clear of every corridor a line could take.
         var rng = std.Random.DefaultPrng.init(83);
         const random = rng.random();
-        const corridor = sim.Route.octilinear(w.stations[0].pos, w.stations[1].pos);
+        const stations = w.stations[0..w.station_count];
         for (w.stations[0..w.station_count], 0..) |st, i| {
             const dir: Vec2 = if (i % 2 == 1) .{ std.math.sqrt1_2, std.math.sqrt1_2 } else .{ 1, 0 };
             const across = Vec2{ -dir[1], dir[0] };
@@ -287,7 +298,7 @@ pub const Scene = struct {
                     // Keep the station, its name below, and its platform board above legible.
                     const under_label = @abs(d[0]) < 90 and d[1] > 0 and d[1] < 50;
                     const under_board = @abs(d[0]) < 70 and d[1] < 0 and d[1] > -70;
-                    if (sim.length(d) < 40 or under_label or under_board or corridor.distanceTo(p) < 24) continue;
+                    if (sim.length(d) < 40 or under_label or under_board or nearCorridor(stations, p)) continue;
                     s.rawBox(p, dir, size[0] / 2, size[1] / 2, shade);
                 }
             }
@@ -303,10 +314,18 @@ pub const Scene = struct {
         s.text("Rill Sound", 1160, 566, .{ .size = 9, .color = water_text, .tracking = 3.2, .@"align" = .center, .bold = true });
     }
 
+    fn nearCorridor(stations: []const sim.Station, p: Vec2) bool {
+        for (stations, 0..) |a, i| for (stations[i + 1 ..]) |b| {
+            if (sim.Route.octilinear(a.pos, b.pos).distanceTo(p) < 24) return true;
+        };
+        return false;
+    }
+
     fn drawStation(s: *Scene, w: *const sim.World, st: *const sim.Station, i: usize, ui: Ui) void {
         const r: f32 = station_size;
-        // Before the line exists, rings pulse outward to invite the first drag.
-        if (w.line == null and ui.drag_from == null) {
+        const on_line = if (w.line) |line| line.has(i) else false;
+        // Stations the line does not reach yet pulse outward to invite a drag.
+        if (!on_line and ui.drag_from == null) {
             const phase = @mod(w.elapsed * 0.6 + @as(f32, @floatFromInt(i)) * 0.5, 1);
             s.layer();
             var ring: [41]Vec2 = undefined;
@@ -319,7 +338,8 @@ pub const Scene = struct {
 
         const fill = @as(f32, @floatFromInt(st.waiting.len)) / sim.station_capacity;
         if (fill > 0.5) s.disc(st.pos, r + 6 + 34 * (fill - 0.5), fade(coral, 0.16));
-        const highlighted = ui.drag_from == i or (ui.hover == i and (ui.drag_from == null or w.line == null));
+        const target = if (ui.drag_from) |from| w.canConnect(from, i) else canStartAt(w, i);
+        const highlighted = ui.drag_from == i or (ui.hover == i and target);
         if (highlighted) {
             s.disc(st.pos, r + 17, fade(white, 0.08));
             s.disc(st.pos, r + 10, fade(white, 0.12));
@@ -333,10 +353,10 @@ pub const Scene = struct {
             else => s.shape(st.shape, st.pos, r * 0.24, white),
         }
 
-        const name = if (i < station_names.len) station_names[i] else "";
+        const name = stationName(i);
         const label: TextStyle = .{ .size = 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
         s.text(name, st.pos[0], st.pos[1] + r + 14, label);
-        if (w.line != null) {
+        if (on_line) {
             // A line chip after the name, like the T1 sign on the platform.
             const chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
             const chip_y = st.pos[1] + r + 21;
@@ -366,9 +386,8 @@ pub const Scene = struct {
     fn drawTrain(s: *Scene, w: *const sim.World) void {
         const pose = w.trainPose() orelse return;
         const t = w.train;
-        // A stopped train faces the way it leaves next; a moving one faces where it goes.
-        const forward = if (t.moving) t.end == 1 else t.end == 0;
-        const front = if (forward) pose.dir else -pose.dir;
+        // A moving train faces where it goes; a stopped one the way it leaves next.
+        const front = if (t.dir > 0) pose.dir else -pose.dir;
         const across = Vec2{ -front[1], front[0] };
 
         s.roundRect(pose.pos, front, 42, 24, 16, fade(white, 0.06));
@@ -425,15 +444,18 @@ pub const Scene = struct {
         s.text("Timber", 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
 
         const status: []const u8 = if (ui.drag_from) |from| blk: {
-            if (built) break :blk "One line for now * remove it first";
-            const other = station_names[1 - @min(from, 1)];
-            break :blk std.mem.print(&buf, "Release on {s} to open the line", .{other}) catch unreachable;
+            const goal = if (built) "extend T1" else "open the line";
+            if (ui.hover) |h| if (w.canConnect(from, h)) {
+                break :blk std.mem.print(&buf, "Release on {s} to {s}", .{ stationName(h), goal }) catch unreachable;
+            };
+            if (!canStartAt(w, from)) break :blk "Extend T1 from a station at either end";
+            break :blk std.mem.print(&buf, "Drag to a station to {s}", .{goal}) catch unreachable;
         } else if (w.line) |line| blk: {
             const t = w.train;
-            const stop = station_names[@min(line.ends[t.end], 1)];
+            const stop = stationName(line.stops[t.stop]);
             const verb = if (t.moving) "To" else "Boarding at";
             break :blk std.mem.print(&buf, "{s} {s} * {d}/{d} aboard", .{ verb, stop, t.riders.len, sim.train_capacity }) catch unreachable;
-        } else "Drag from Pine End to Millbank to open the line";
+        } else "Drag between two stations to open the line";
         s.text(status, 160, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
         s.text("Space pause * R restart * Right-click removes line", width - 28, mid - 4, .{ .size = 8, .color = muted, .tracking = 1, .@"align" = .right });
     }

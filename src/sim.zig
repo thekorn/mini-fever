@@ -30,6 +30,7 @@ pub const board_interval = 0.3;
 pub const min_dwell = 0.8;
 /// Trains stop this far along the line from a station's center, so the station stays visible.
 pub const platform_gap = 52.0;
+pub const max_stations = 8;
 
 /// A fixed-capacity queue of passengers in arrival order.
 pub fn Passengers(comptime capacity: usize) type {
@@ -55,13 +56,18 @@ pub fn Passengers(comptime capacity: usize) type {
 
         /// Removes the passenger who has waited longest for `dest`, if any.
         pub fn take(self: *Self, dest: Shape) bool {
+            return self.takeAny(.initOne(dest)) != null;
+        }
+
+        /// Removes and returns the passenger who has waited longest for any of `shapes`.
+        pub fn takeAny(self: *Self, shapes: std.EnumSet(Shape)) ?Shape {
             for (self.slice(), 0..) |s, i| {
-                if (s != dest) continue;
+                if (!shapes.contains(s)) continue;
                 std.mem.copyForwards(Shape, self.items[i .. self.len - 1], self.items[i + 1 .. self.len]);
                 self.len -= 1;
-                return true;
+                return s;
             }
-            return false;
+            return null;
         }
     };
 }
@@ -76,7 +82,8 @@ pub const Station = struct {
 
 /// A track path drawn in the schematic style: only horizontal, vertical, and 45 degree segments.
 pub const Route = struct {
-    points: [4]Vec2 = undefined,
+    // An octilinear connection adds at most three points per station.
+    points: [1 + 3 * (max_stations - 1)]Vec2 = undefined,
     len: usize = 0,
 
     /// Goes straight, turns 45 degrees for the diagonal part, and goes straight again,
@@ -141,27 +148,66 @@ pub const Route = struct {
     }
 };
 
-/// A line between two stations. The route starts at `ends[0]` and finishes at `ends[1]`.
+/// A line through stations in order. The route starts at `stops[0]` and passes each stop.
 pub const Line = struct {
-    ends: [2]usize,
-    route: Route,
+    stops: [max_stations]usize = undefined,
+    len: usize = 0,
+    route: Route = .{},
+    /// Distance along the route of each stop.
+    stop_dist: [max_stations]f32 = undefined,
+
+    pub fn stopSlice(l: *const Line) []const usize {
+        return l.stops[0..l.len];
+    }
+
+    pub fn has(l: *const Line, station: usize) bool {
+        return std.mem.findScalar(usize, l.stopSlice(), station) != null;
+    }
+
+    /// Whether `station` is the first or last stop, where the line can grow.
+    pub fn isEnd(l: *const Line, station: usize) bool {
+        return station == l.stops[0] or station == l.stops[l.len - 1];
+    }
+
+    fn rebuild(l: *Line, stations: []const Station) void {
+        l.route = .{};
+        l.route.add(stations[l.stops[0]].pos);
+        l.stop_dist[0] = 0;
+        for (1..l.len) |i| {
+            const leg = Route.octilinear(stations[l.stops[i - 1]].pos, stations[l.stops[i]].pos);
+            for (leg.slice()[1..]) |p| l.route.add(p);
+            l.stop_dist[i] = l.route.totalLength();
+        }
+    }
+
+    /// Where a train arriving at stop `i` while moving in `dir` halts: short of the station,
+    /// but never more than halfway back along the leg it came on.
+    fn platform(l: *const Line, i: usize, dir: i8) f32 {
+        const prev = @as(isize, @intCast(i)) - dir;
+        const leg = if (prev >= 0 and prev < l.len) @abs(l.stop_dist[i] - l.stop_dist[@intCast(prev)]) else 0;
+        return l.stop_dist[i] - @as(f32, @floatFromInt(dir)) * @min(platform_gap, leg / 2);
+    }
 };
 
 pub const Train = struct {
     riders: Passengers(train_capacity) = .{},
-    /// The end of the line the train stands at, or is heading to while moving.
-    end: u1 = 0,
+    /// Index into the line's stops of the stop the train stands at, or is heading to.
+    stop: usize = 0,
+    /// +1 toward the last stop, -1 toward the first. While stopped, the way it leaves next.
+    dir: i8 = 1,
     moving: bool = false,
     /// Seconds spent in the current stop or trip.
     timer: f32 = 0,
     /// Seconds collected toward the next passenger getting on or off.
     board_timer: f32 = 0,
-    /// Distance along the route from `ends[0]`.
+    /// Distance along the route from the first stop.
     dist: f32 = 0,
+    /// Distance along the route where the current trip started.
+    from: f32 = 0,
 };
 
 pub const World = struct {
-    stations: [8]Station = undefined,
+    stations: [max_stations]Station = undefined,
     station_count: usize = 0,
     line: ?Line = null,
     train: Train = .{},
@@ -175,6 +221,7 @@ pub const World = struct {
         var w: World = .{ .rng = .init(seed) };
         w.addStation(.{ 300, 520 }, .circle);
         w.addStation(.{ 980, 230 }, .square);
+        w.addStation(.{ 1150, 180 }, .triangle);
         return w;
     }
 
@@ -196,13 +243,50 @@ pub const World = struct {
         return null;
     }
 
-    /// Builds a line from station `a` to station `b` and puts a train at `a`.
-    /// Only one line exists for now, so this fails while one is built.
+    /// Whether dragging between `a` and `b` builds track: either there is no line yet, or one
+    /// of them is an end of the line and the other is not on it.
+    pub fn canConnect(w: *const World, a: usize, b: usize) bool {
+        if (a == b) return false;
+        const line = w.line orelse return true;
+        if (line.has(a) == line.has(b)) return false;
+        return line.isEnd(if (line.has(a)) a else b);
+    }
+
+    /// Builds a line from `a` to `b` with a train at `a`, or extends the line from one of its
+    /// ends to a new station.
     pub fn connect(w: *World, a: usize, b: usize) bool {
-        if (w.line != null or a == b) return false;
-        const route: Route = .octilinear(w.stations[a].pos, w.stations[b].pos);
-        w.line = .{ .ends = .{ a, b }, .route = route };
-        w.train = .{ .dist = @min(platform_gap, route.totalLength() / 2) };
+        if (!w.canConnect(a, b)) return false;
+        const stations = w.stations[0..w.station_count];
+        if (w.line == null) {
+            var line: Line = .{ .len = 2 };
+            line.stops[0] = a;
+            line.stops[1] = b;
+            line.rebuild(stations);
+            w.line = line;
+            // As if it had arrived from the far end and turned around.
+            w.train = .{ .dist = line.platform(0, -1) };
+            return true;
+        }
+
+        const line = &w.line.?;
+        const end = if (line.has(a)) a else b;
+        const new = if (end == a) b else a;
+        const old_len = line.route.totalLength();
+        if (end == line.stops[line.len - 1]) {
+            line.stops[line.len] = new;
+            line.len += 1;
+            line.rebuild(stations);
+        } else {
+            std.mem.copyBackwards(usize, line.stops[1 .. line.len + 1], line.stops[0..line.len]);
+            line.stops[0] = new;
+            line.len += 1;
+            line.rebuild(stations);
+            // The route now starts further back, so the train's place along it moves too.
+            const shift = line.route.totalLength() - old_len;
+            w.train.stop += 1;
+            w.train.dist += shift;
+            w.train.from += shift;
+        }
         return true;
     }
 
@@ -228,7 +312,7 @@ pub const World = struct {
                 s.spawn_timer += w.spawnDelay();
             }
         }
-        if (w.line) |line| w.updateTrain(line, dt);
+        if (w.line) |*line| w.updateTrain(line, dt);
     }
 
     /// Passengers arrive faster as the game goes on.
@@ -239,7 +323,7 @@ pub const World = struct {
 
     fn spawn(w: *World, i: usize) void {
         const s = &w.stations[i];
-        var choices: [8]Shape = undefined;
+        var choices: [max_stations]Shape = undefined;
         var n: usize = 0;
         for (w.stationSlice()) |other| {
             if (other.shape != s.shape) {
@@ -255,42 +339,56 @@ pub const World = struct {
         s.waiting.push(choices[w.rng.random().uintLessThan(usize, n)]);
     }
 
-    fn updateTrain(w: *World, line: Line, dt: f32) void {
+    /// Shapes of the stops after stop `i` in direction `dir`.
+    fn shapesAhead(w: *const World, line: *const Line, i: usize, dir: i8) std.EnumSet(Shape) {
+        var set: std.EnumSet(Shape) = .empty;
+        var k = @as(isize, @intCast(i)) + dir;
+        while (k >= 0 and k < line.len) : (k += dir) set.insert(w.stations[line.stops[@intCast(k)]].shape);
+        return set;
+    }
+
+    fn updateTrain(w: *World, line: *const Line, dt: f32) void {
         const t = &w.train;
         t.timer += dt;
-        const route_len = line.route.totalLength();
-        const gap = @min(platform_gap, route_len / 2);
         if (t.moving) {
-            const duration = (route_len - 2 * gap) / train_speed + ramp_time;
+            const target = line.platform(t.stop, t.dir);
+            const duration = @abs(target - t.from) / train_speed + ramp_time;
             const f = std.math.clamp(t.timer / duration, 0, 1);
             const eased = f * f * (3 - 2 * f);
-            t.dist = gap + (route_len - 2 * gap) * if (t.end == 1) eased else 1 - eased;
+            t.dist = t.from + (target - t.from) * eased;
             if (f >= 1) {
                 t.moving = false;
                 t.timer = 0;
                 t.board_timer = 0;
+                // At an end of the line the train turns around.
+                if (t.stop == line.len - 1) t.dir = -1;
+                if (t.stop == 0) t.dir = 1;
             }
             return;
         }
 
-        // Stopped at a station: one passenger gets off or on per board_interval.
-        const here = &w.stations[line.ends[t.end]];
-        const there = w.stations[line.ends[1 - t.end]];
+        // Stopped at a station: one passenger gets off or on per board_interval. Only
+        // passengers bound for a stop further along this direction get on.
+        const here = &w.stations[line.stops[t.stop]];
+        const ahead = w.shapesAhead(line, t.stop, t.dir);
         t.board_timer += dt;
         var done = false;
         while (!done and t.board_timer >= board_interval) {
             t.board_timer -= board_interval;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
-            } else if (!t.riders.full() and here.waiting.take(there.shape)) {
-                t.riders.push(there.shape);
+            } else if (t.riders.full()) {
+                done = true;
+            } else if (here.waiting.takeAny(ahead)) |dest| {
+                t.riders.push(dest);
             } else {
                 done = true;
             }
         }
         if (done and t.timer >= min_dwell) {
             t.moving = true;
-            t.end = 1 - t.end;
+            t.from = t.dist;
+            t.stop = @intCast(@as(isize, @intCast(t.stop)) + t.dir);
             t.timer = 0;
         }
     }
@@ -356,7 +454,56 @@ test "a full station turns new passengers away" {
     run(&w, 120);
     try std.testing.expect(w.stations[0].waiting.full());
     try std.testing.expect(w.missed > 0);
-    for (w.stations[0].waiting.slice()) |dest| try std.testing.expectEqual(Shape.square, dest);
+    for (w.stations[0].waiting.slice()) |dest| try std.testing.expect(dest != .circle);
+}
+
+test "the line grows only from an end, to a station not yet on it" {
+    var w = quietWorld();
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expect(!w.connect(1, 0));
+    // Dragging from the new station onto an end works as well as from the end.
+    try std.testing.expect(w.connect(2, 1));
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.line.?.stopSlice());
+    try std.testing.expect(!w.canConnect(1, 2));
+
+    // Growing at the front renumbers the stops but leaves the train where it was.
+    w.disconnect();
+    try std.testing.expect(w.connect(1, 2));
+    run(&w, 3);
+    const before = w.trainPose().?.pos;
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.line.?.stopSlice());
+    try std.testing.expect(samePoint(before, w.trainPose().?.pos));
+    try std.testing.expect(!w.canConnect(1, 0));
+    try std.testing.expect(!w.canConnect(1, 2));
+}
+
+fn samePoint(a: Vec2, b: Vec2) bool {
+    return length(a - b) < 0.01;
+}
+
+test "the train stops at a middle station and only takes passengers going its way" {
+    var w = quietWorld();
+    for ([_]Shape{ .triangle, .square }) |dest| w.stations[0].waiting.push(dest);
+    for ([_]Shape{ .circle, .triangle }) |dest| w.stations[1].waiting.push(dest);
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expect(w.connect(1, 2));
+
+    // Run until the train leaves the middle station for the far end.
+    var steps: usize = 0;
+    while (!(w.train.moving and w.train.stop == 2)) : (steps += 1) {
+        try std.testing.expect(steps < 60 * 30);
+        w.update(1.0 / 60.0);
+    }
+    try std.testing.expectEqual(1, w.delivered);
+    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.train.riders.slice());
+    // The circle passenger waits for the train coming back the other way.
+    try std.testing.expectEqualSlices(Shape, &.{.circle}, w.stations[1].waiting.slice());
+
+    run(&w, 40);
+    try std.testing.expectEqual(4, w.delivered);
+    for (w.stationSlice()) |s| try std.testing.expectEqual(0, s.waiting.len);
+    try std.testing.expectEqual(0, w.train.riders.len);
 }
 
 test "station selection includes the radius but excludes points just outside" {
