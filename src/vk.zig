@@ -571,11 +571,15 @@ pub const Renderer = struct {
         const w: f32 = @floatFromInt(r.extent.width);
         const h: f32 = @floatFromInt(r.extent.height);
         c.vkCmdSetViewport(cmd, 0, 1, &.{ .width = w, .height = h, .minDepth = 0, .maxDepth = 1 });
-        c.vkCmdSetScissor(cmd, 0, 1, &.{ .extent = r.extent });
         c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, r.pipeline);
 
         // Fit the world into the framebuffer and convert to clip space (-1..1).
         const scale = @min(w / world_size[0], h / world_size[1]);
+        // Keep zoomed geometry out of the letterbox margins.
+        c.vkCmdSetScissor(cmd, 0, 1, &.{
+            .offset = .{ .x = @intFromFloat((w - world_size[0] * scale) / 2), .y = @intFromFloat((h - world_size[1] * scale) / 2) },
+            .extent = .{ .width = @intFromFloat(@round(world_size[0] * scale)), .height = @intFromFloat(@round(world_size[1] * scale)) },
+        });
         const push = [4]f32{
             2 * scale / w,
             2 * scale / h,

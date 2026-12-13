@@ -56,6 +56,7 @@ zig build run
 
 The map has three stations: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each station, drawn as the shape of the station they want to reach.
 
+- Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
 - Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
 - Press T to add a train to T1, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.

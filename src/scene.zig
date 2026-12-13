@@ -59,6 +59,53 @@ pub const pick_radius = 34;
 const top_bar = 56;
 const bottom_bar = 52;
 
+pub fn overMap(p: Vec2) bool {
+    return p[0] >= 0 and p[0] < sim.world_size[0] and p[1] >= top_bar and p[1] < sim.world_size[1] - bottom_bar;
+}
+
+pub const Camera = struct {
+    offset: Vec2 = .{ 0, 0 },
+    zoom: f32 = 1,
+    target: f32 = 1,
+    anchor: Vec2 = .{ 0, 0 },
+
+    fn project(cam: Camera, point: Vec2) Vec2 {
+        return point * splat(cam.zoom) + cam.offset;
+    }
+
+    pub fn unproject(cam: Camera, point: Vec2) Vec2 {
+        return (point - cam.offset) / splat(cam.zoom);
+    }
+
+    pub fn update(cam: *Camera, dt: f32, pointer: Vec2, scroll: f32, pan: Vec2) void {
+        cam.anchor += pan;
+        cam.offset += pan;
+        if (scroll != 0) {
+            cam.anchor = pointer;
+            cam.target = std.math.clamp(cam.target * @exp2(scroll / 5), 0.75, 5);
+        }
+        if (cam.zoom != cam.target) {
+            const focus = cam.unproject(cam.anchor);
+            cam.zoom += (cam.target - cam.zoom) * (1 - @exp(-18 * dt));
+            if (@abs(cam.target - cam.zoom) < 0.0001) cam.zoom = cam.target;
+            cam.offset = cam.anchor - focus * splat(cam.zoom);
+        }
+        // Leave room to pan at overview scale, but keep the map within reach.
+        const margin = sim.world_size * splat(0.25);
+        cam.offset = @max(-margin + sim.world_size * splat(1 - cam.zoom), @min(margin, cam.offset));
+    }
+};
+
+test "zoom holds its focus while the pointer moves, then pan preserves picking" {
+    var cam = Camera{};
+    const focus: Vec2 = .{ 800, 250 };
+    cam.update(0.01, focus, 5, .{ 0, 0 });
+    try std.testing.expect(cam.zoom > 1 and cam.zoom < 2);
+    cam.update(1, .{ 120, 300 }, 0, .{ 30, -20 });
+    try std.testing.expect(sim.length(cam.project(focus) - Vec2{ 830, 230 }) < 0.001);
+    try std.testing.expect(sim.length(cam.unproject(.{ 1190, 190 }) - Vec2{ 980, 230 }) < 0.001);
+}
+
 /// What the player is doing with the mouse, for drawing previews and highlights.
 pub const Ui = struct {
     cursor: Vec2,
@@ -81,6 +128,7 @@ const TextStyle = struct {
 
 pub const Scene = struct {
     vertices: []Vertex,
+    camera: Camera = .{},
     len: usize = 0,
     /// Depth of the current shape; each shape is drawn slightly closer than the last.
     z: f32 = 1,
@@ -96,7 +144,8 @@ pub const Scene = struct {
 
     fn triangle(s: *Scene, a: Vec2, b: Vec2, c: Vec2, color: Color) void {
         if (s.len + 3 > s.vertices.len) return;
-        for ([_]Vec2{ a, b, c }) |p| {
+        for ([_]Vec2{ a, b, c }) |point| {
+            const p = s.camera.project(point);
             s.vertices[s.len] = .{ .pos = .{ p[0], p[1], s.z }, .color = color };
             s.len += 1;
         }
@@ -218,9 +267,10 @@ pub const Scene = struct {
         }
     }
 
-    pub fn drawWorld(s: *Scene, w: *const sim.World, ui: Ui) void {
+    pub fn drawWorld(s: *Scene, w: *const sim.World, ui: Ui, camera: Camera) void {
         s.len = 0;
         s.z = 1;
+        s.camera = camera;
         s.drawLandscape(w);
 
         if (w.line) |line| {
@@ -243,6 +293,7 @@ pub const Scene = struct {
 
         for (w.stations[0..w.station_count], 0..) |*st, i| s.drawStation(w, st, i, ui);
         for (0..w.train_count) |k| s.drawTrain(w, k);
+        s.camera = .{};
         s.drawBars(w, ui);
     }
 

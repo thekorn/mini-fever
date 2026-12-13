@@ -49,11 +49,11 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     b.step("run", "Play mini-fever").dependOn(&run_cmd.step);
 
-    // The simulation has no C dependencies, so its tests run without a GPU or display.
+    // The scene and simulation tests run without a GPU or display.
     const coverage = b.option(bool, "coverage", "Instrument tests for zig-cov") orelse false;
     const sim_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/sim.zig"),
+            .root_source_file = b.path("src/scene.zig"),
             .target = target,
             .optimize = optimize,
         }),

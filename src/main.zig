@@ -8,6 +8,11 @@ const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
 
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
+var scroll: f32 = 0;
+
+fn onScroll(_: ?*c.GLFWwindow, _: f64, y: f64) callconv(.c) void {
+    scroll += @floatCast(y);
+}
 
 pub fn main() !void {
     if (c.glfwInit() != c.GLFW_TRUE) return error.GlfwInitFailed;
@@ -20,12 +25,15 @@ pub fn main() !void {
     // Report a press even when the button is released again before the next poll.
     c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
     c.glfwSetInputMode(window, c.GLFW_STICKY_KEYS, c.GLFW_TRUE);
+    _ = c.glfwSetScrollCallback(window, onScroll);
 
     var renderer = try Renderer.init(window);
     defer renderer.deinit();
 
     var world = sim.World.init(c.glfwGetTimerValue());
     var drawing: scene.Scene = .{ .vertices = &vertex_storage };
+    var camera = scene.Camera{};
+    var pan_from: ?sim.Vec2 = null;
     var drag_from: ?usize = null;
     var paused = false;
     var buttons = Edges{};
@@ -39,12 +47,21 @@ pub fn main() !void {
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;
 
-        const cursor = cursorInWorld(window);
-        const hover = world.stationAt(cursor, scene.pick_radius);
-
-        // Drag from a station and release on another to build the line.
+        const pointer = cursorOnBoard(window);
+        const over_map = scene.overMap(pointer);
         const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
-        if (left == .pressed) drag_from = hover;
+        const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
+        if (keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0)) == .pressed) camera = .{};
+        const pan = if (pan_from) |start| pointer - start else sim.splat(0);
+        camera.update(dt, pointer, if (over_map) scroll else 0, pan);
+        scroll = 0;
+        const cursor = camera.unproject(pointer);
+        const hover = if (over_map) world.stationAt(cursor, scene.pick_radius) else null;
+
+        // Choose the gesture once, so passing over a station never steals a pan.
+        if (left == .pressed and pan_from == null) drag_from = hover;
+        if (over_map and (middle == .pressed or (left == .pressed and hover == null))) pan_from = pointer;
+        if (pan_from != null) pan_from = if (buttons.down[2] or (buttons.down[0] and drag_from == null)) pointer else null;
         if (left == .released) {
             if (drag_from) |a| if (hover) |b| {
                 _ = world.connect(a, b);
@@ -52,7 +69,7 @@ pub fn main() !void {
             drag_from = null;
         }
         // Right-click the line, or press Backspace, to remove it.
-        if (buttons.update(1, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_RIGHT)) == .pressed) {
+        if (buttons.update(1, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_RIGHT)) == .pressed and over_map) {
             if (world.line) |line| if (line.route.distanceTo(cursor) < 24) world.disconnect();
         }
         if (keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE)) == .pressed) world.disconnect();
@@ -61,6 +78,8 @@ pub fn main() !void {
         if (keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R)) == .pressed) {
             world = sim.World.init(c.glfwGetTimerValue());
             drag_from = null;
+            camera = .{};
+            pan_from = null;
         }
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
 
@@ -75,14 +94,14 @@ pub fn main() !void {
             c.glfwSetWindowTitle(window, &title);
         }
 
-        drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused });
+        drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused }, camera);
         try renderer.draw(drawing.items(), sim.world_size, scene.background);
     }
 }
 
 /// Turns polled button states into press and release events.
 const Edges = struct {
-    down: [4]bool = @splat(false),
+    down: [5]bool = @splat(false),
 
     fn update(e: *Edges, slot: usize, state: c_int) enum { none, pressed, released } {
         const was = e.down[slot];
@@ -92,8 +111,8 @@ const Edges = struct {
     }
 };
 
-/// The cursor in world units, undoing how the renderer fits and centers the world.
-fn cursorInWorld(window: *c.GLFWwindow) sim.Vec2 {
+/// Undo the window fit and centering before applying the inverse camera.
+fn cursorOnBoard(window: *c.GLFWwindow) sim.Vec2 {
     var x: f64 = 0;
     var y: f64 = 0;
     c.glfwGetCursorPos(window, &x, &y);
