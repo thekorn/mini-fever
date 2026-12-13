@@ -1,5 +1,6 @@
 //! Replace one terminal without rebuilding the rest of the service.
 const sim = @import("sim.zig");
+const network = @import("network.zig");
 
 /// Station the replacement leg starts at, for both the preview and the price.
 pub fn anchor(s: *const sim.Service, from: usize) ?usize {
@@ -12,6 +13,7 @@ pub fn anchor(s: *const sim.Service, from: usize) ?usize {
 pub fn cost(w: *const sim.World, s: *const sim.Service, from: usize, to: usize) ?u64 {
     const neighbor = anchor(s, from) orelse return null;
     if (to >= w.station_count or s.line.?.has(to)) return null;
+    if (!network.keepsInterchange(w, s, from, to)) return null;
     return w.trackCost(neighbor, to);
 }
 

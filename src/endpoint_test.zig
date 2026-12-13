@@ -1,6 +1,7 @@
 const std = @import("std");
 const sim = @import("sim.zig");
 const endpoint = @import("endpoint.zig");
+const network = @import("network.zig");
 const expect = std.testing.expect;
 const equal = std.testing.expectEqual;
 
@@ -117,17 +118,23 @@ test "moving the first stop leaves trains on retained track in place" {
     }
 }
 
-test "a different service can already use the new terminal" {
+test "an end can move along the other line, taking the interchange with it" {
     var w = setup();
     try expect(w.connect(0, 1));
     const first = &w.services[0];
     w.selected = 1;
+    // An empty selected service adds no train to the price of the other line's track.
     try equal(704, endpoint.cost(&w, first, 0, 5));
     w.balance = 4000;
-    try expect(w.connect(5, 2));
+    try expect(w.connect(1, 2));
+    try expect(w.connect(1, 5));
     const pose = w.trainPose(0).?;
-    try expect(endpoint.move(&w, first, 0, 5));
-    try std.testing.expectEqualSlices(usize, &.{ 5, 1 }, first.line.?.stopSlice());
-    try std.testing.expectEqualSlices(usize, &.{ 5, 2 }, w.services[1].line.?.stopSlice());
+    // Station 0 for 5 would add a second shared stop. Station 1 for 5 moves the only one.
+    try equal(null, endpoint.cost(&w, first, 0, 5));
+    try equal(null, endpoint.cost(&w, first, 1, 7));
+    try expect(endpoint.move(&w, first, 1, 5));
+    try std.testing.expectEqualSlices(usize, &.{ 0, 5 }, first.line.?.stopSlice());
+    try std.testing.expectEqualSlices(usize, &.{ 5, 1, 2 }, w.services[1].line.?.stopSlice());
+    try equal(5, network.interchange(&w));
     try equal(pose.pos, w.trainPose(0).?.pos);
 }

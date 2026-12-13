@@ -5,6 +5,8 @@ const economy = @import("economy.zig");
 const geography = @import("terrain.zig");
 const lighting = @import("light.zig");
 const freight = @import("freight.zig");
+const network = @import("network.zig");
+const transfers = @import("transfer.zig");
 
 pub const starting_budget = 2000;
 pub const track_rate = 1.0;
@@ -337,13 +339,11 @@ pub const World = struct {
         return null;
     }
 
-    /// Whether dragging between `a` and `b` builds track on the selected service: either it
-    /// has no line yet, or one of them is an end of its line and the other is not on it.
+    /// Whether dragging between `a` and `b` builds track on the selected service: it opens
+    /// a line, or extends its line from an end to a station not on it. Two open lines always
+    /// share exactly one station.
     pub fn canConnect(w: *const World, a: usize, b: usize) bool {
-        if (a == b) return false;
-        const line = w.services[w.selected].line orelse return true;
-        if (line.has(a) == line.has(b)) return false;
-        return line.isEnd(if (line.has(a)) a else b);
+        return network.canConnect(w, a, b);
     }
 
     pub fn addBudget(w: *World) void {
@@ -475,9 +475,9 @@ pub const World = struct {
                 s.spawn_timer += s.light.spawnDelay(w.rng.random().float(f32));
             }
         }
-        for (&w.services) |*service| {
+        for (&w.services, 0..) |*service, index| {
             if (service.line == null) continue;
-            for (0..service.train_count) |i| w.updateTrain(service, i, dt);
+            for (0..service.train_count) |i| w.updateTrain(index, i, dt);
         }
     }
 
@@ -489,16 +489,9 @@ pub const World = struct {
         return false;
     }
 
-    /// Town shapes a rider starting at `station` can reach by train.
+    /// Town shapes a rider starting at `station` can reach by train, changing lines if needed.
     pub fn reach(w: *const World, station: usize) std.EnumSet(Shape) {
-        var set: std.EnumSet(Shape) = .empty;
-        for (&w.services) |*service| {
-            const line = &(service.line orelse continue);
-            if (!line.has(station)) continue;
-            for (line.stopSlice()) |i| if (w.stations[i].shape.city()) set.insert(w.stations[i].shape);
-        }
-        set.remove(w.stations[station].shape);
-        return set;
+        return network.reach(w, station);
     }
 
     /// A new rider wants one of the towns they can reach, each shape equally often.
@@ -620,7 +613,8 @@ pub const World = struct {
         return false;
     }
 
-    fn updateTrain(w: *World, s: *Service, own: usize, dt: f32) void {
+    fn updateTrain(w: *World, index: usize, own: usize, dt: f32) void {
+        const s = &w.services[index];
         const line = &s.line.?;
         const t = &s.trains[own];
         t.timer += dt;
@@ -642,9 +636,11 @@ pub const World = struct {
         }
 
         // Stopped at a station: one passenger gets off or on per board_interval. Only
-        // passengers bound for a stop further along this direction get on.
+        // passengers bound for a stop further along this direction get on, or for a town
+        // on the other line when the shared station lies ahead.
         const here = &w.stations[line.stops[t.stop]];
         const ahead = w.shapesAhead(line, t.stop, t.dir);
+        const plan = transfers.Plan.init(w.stationSlice(), line, w.services[1 - index].line, t, ahead);
         t.board_timer += dt;
         var done = false;
         while (!done and t.board_timer >= board_interval) {
@@ -654,6 +650,9 @@ pub const World = struct {
                 w.delivered += 1;
                 here.light.arrive();
                 w.earn(here, fare);
+            } else if (plan.change(t, here)) {
+                // Changing lines: the rider waits here for the other line's train.
+                continue;
             } else if (t.riders.takeAny(w.reach(line.stops[t.stop]).complement().differenceWith(.initOne(here.shape))) != null) {
                 // Their town left the line while they rode, so they get off and give up.
                 w.missed += 1;
@@ -661,7 +660,7 @@ pub const World = struct {
                 continue;
             } else if (t.riders.full()) {
                 done = true;
-            } else if (here.waiting.takeAny(ahead)) |dest| {
+            } else if (here.waiting.takeAny(plan.board)) |dest| {
                 t.riders.push(dest);
             } else {
                 done = true;

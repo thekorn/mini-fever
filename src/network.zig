@@ -47,17 +47,15 @@ pub fn canStartAt(w: *const sim.World, from: usize) bool {
     return false;
 }
 
-/// In addition to the endpoint editor's own checks, a replacement must
-/// preserve the number of shared stops. Moving the interchange is allowed.
-pub fn keepsInterchange(w: *const sim.World, from: usize, to: usize) bool {
-    const other = 1 - w.selected;
-    return serves(w, other, from) == serves(w, other, to);
-}
-
-pub fn connectionCost(w: *const sim.World, a: usize, b: usize) u64 {
-    const leg = sim.Route.octilinear(w.stations[a].pos, w.stations[b].pos);
-    const track: u64 = @intFromFloat(@ceil(leg.totalLength() * sim.track_rate));
-    return if (w.services[w.selected].line == null) track + sim.train_price else track;
+/// Replacing stop `from` of `service` with `to` must preserve the number of stops it
+/// shares with the other line. Moving the interchange is allowed.
+pub fn keepsInterchange(w: *const sim.World, service: *const sim.Service, from: usize, to: usize) bool {
+    for (&w.services) |*other| {
+        if (other == service) continue;
+        const line = &(other.line orelse continue);
+        if (line.has(from) != line.has(to)) return false;
+    }
+    return true;
 }
 
 /// Both lines form one connected component. A local rider never requests

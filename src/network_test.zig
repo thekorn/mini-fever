@@ -28,9 +28,10 @@ test "the second line opens at any stop and edits preserve exactly one interchan
     try expect(w.connect(2, 1));
     try expect(w.balance == balance - 300 - sim.train_price);
     try expect(network.interchange(&w) == 1);
-    try expect(network.keepsInterchange(&w, 1, 0));
-    try expect(!network.keepsInterchange(&w, 1, 4));
-    try expect(!network.keepsInterchange(&w, 2, 0));
+    const second = &w.services[1];
+    try expect(network.keepsInterchange(&w, second, 1, 0));
+    try expect(!network.keepsInterchange(&w, second, 1, 4));
+    try expect(!network.keepsInterchange(&w, second, 2, 0));
     try expect(!w.connect(2, 0));
     try expect(!w.connect(3, 1));
     try expect(w.connect(1, 4));
