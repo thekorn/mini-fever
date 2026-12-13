@@ -54,14 +54,18 @@ mini-fever is a small transport game: an original take on Transport Fever's netw
 zig build run
 ```
 
-The map has three stations: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each station, drawn as the shape of the station they want to reach.
+The map has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each city, drawn as the shape of the city they want to reach.
+
+Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. Each shift at the mine produces one ore. The factory uses one worker and one ore to make one crate of goods. Trains take crates to the next city. The boards show total production and remaining stock. When storage fills, production waits for a pickup.
+
+The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
 
 - Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
 - Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
 - Press T to add a train to T1, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
-- Right-click the line or press Backspace to remove it. Passengers on board give up.
+- Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
 - Space pauses, R starts a new game, and Esc quits.
 
 The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.

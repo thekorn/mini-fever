@@ -1,6 +1,7 @@
 //! Game simulation: stations, the line the player builds, the train on it, and passengers.
 //! It has no rendering or platform dependencies, so it runs in plain unit tests.
 const std = @import("std");
+const economy = @import("economy.zig");
 
 pub const Vec2 = @Vector(2, f32);
 
@@ -13,7 +14,17 @@ pub fn splat(x: f32) Vec2 {
 }
 
 /// Stations come in shapes; a passenger is the shape of the station it wants to reach.
-pub const Shape = enum { circle, square, triangle };
+pub const Shape = enum {
+    circle,
+    square,
+    triangle,
+    mine,
+    factory,
+
+    pub fn city(shape: Shape) bool {
+        return shape != .mine and shape != .factory;
+    }
+};
 
 /// The map is 1280 x 720 world units; the renderer scales it to the window.
 pub const world_size: Vec2 = .{ 1280, 720 };
@@ -79,6 +90,7 @@ pub fn Passengers(comptime capacity: usize) type {
 pub const Station = struct {
     pos: Vec2,
     shape: Shape,
+    goods_received: u32 = 0,
     waiting: Passengers(station_capacity) = .{},
     /// Seconds until the next passenger appears here.
     spawn_timer: f32,
@@ -195,6 +207,7 @@ pub const Line = struct {
 
 pub const Train = struct {
     riders: Passengers(train_capacity) = .{},
+    wagon: economy.Wagon = .empty,
     /// Index into the line's stops of the stop the train stands at, or is heading to.
     stop: usize = 0,
     /// +1 toward the last stop, -1 toward the first. While stopped, the way it leaves next.
@@ -217,6 +230,7 @@ pub const World = struct {
     trains: [max_trains]Train = undefined,
     train_count: usize = 0,
     rng: std.Random.DefaultPrng,
+    industry: economy.Economy = .{},
     delivered: u32 = 0,
     /// Passengers who gave up because their station was full or their train was removed.
     missed: u32 = 0,
@@ -227,6 +241,8 @@ pub const World = struct {
         w.addStation(.{ 300, 520 }, .circle);
         w.addStation(.{ 980, 230 }, .square);
         w.addStation(.{ 1150, 180 }, .triangle);
+        w.addStation(.{ 155, 320 }, .mine);
+        w.addStation(.{ 480, 180 }, .factory);
         return w;
     }
 
@@ -350,6 +366,7 @@ pub const World = struct {
         w.elapsed += dt;
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
+            if (!s.shape.city()) continue;
             s.spawn_timer -= dt;
             if (s.spawn_timer <= 0) {
                 w.spawn(i);
@@ -370,7 +387,7 @@ pub const World = struct {
         var choices: [max_stations]Shape = undefined;
         var n: usize = 0;
         for (w.stationSlice()) |other| {
-            if (other.shape != s.shape) {
+            if (other.shape.city() and other.shape != s.shape) {
                 choices[n] = other.shape;
                 n += 1;
             }
@@ -414,6 +431,37 @@ pub const World = struct {
         return set;
     }
 
+    fn transfer(w: *World, t: *Train, here: *Station, ahead: std.EnumSet(Shape)) bool {
+        const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or ahead.contains(.triangle);
+        // Unload before loading so this train can take the output of its own delivery.
+        for (std.enums.values(economy.Load)) |load| {
+            const accepts = switch (load) {
+                .miner => here.shape == .mine,
+                .maker, .ore => here.shape == .factory,
+                .goods => here.shape.city(),
+            };
+            if (!accepts or !t.wagon.contains(load)) continue;
+            t.wagon.remove(load);
+            if (load == .goods) here.goods_received += 1 else w.industry.receive(load);
+            return true;
+        }
+        for (std.enums.values(economy.Load)) |load| {
+            const ships = switch (load) {
+                .miner => here.shape.city() and ahead.contains(.mine),
+                .maker => here.shape.city() and ahead.contains(.factory),
+                .ore => here.shape == .mine and ahead.contains(.factory),
+                .goods => here.shape == .factory and city_ahead,
+            };
+            if (!ships or t.wagon.contains(load)) continue;
+            var incoming: usize = 0;
+            for (w.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
+            if (!w.industry.dispatch(load, incoming)) continue;
+            t.wagon.insert(load);
+            return true;
+        }
+        return false;
+    }
+
     fn updateTrain(w: *World, line: *const Line, own: usize, dt: f32) void {
         const t = &w.trains[own];
         t.timer += dt;
@@ -444,6 +492,8 @@ pub const World = struct {
             t.board_timer -= board_interval;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
+            } else if (w.transfer(t, here, ahead)) {
+                continue;
             } else if (t.riders.full()) {
                 done = true;
             } else if (here.waiting.takeAny(ahead)) |dest| {
@@ -471,6 +521,40 @@ fn run(w: *World, seconds: f32) void {
     const dt = 1.0 / 60.0;
     var t: f32 = 0;
     while (t < seconds) : (t += dt) w.update(dt);
+}
+
+test "workers, ore and goods share a line with a full passenger train" {
+    var w = quietWorld();
+    for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
+    try std.testing.expect(w.connect(0, 3));
+    try std.testing.expect(w.connect(3, 4));
+    try std.testing.expect(w.connect(4, 1));
+    run(&w, 3);
+    try std.testing.expect(w.trains[0].wagon.contains(.miner));
+    try std.testing.expect(w.trains[0].wagon.contains(.maker));
+    try std.testing.expectEqual(train_capacity, w.trains[0].riders.len);
+    run(&w, 17);
+    try std.testing.expectEqual(1, w.stations[1].goods_received);
+    try std.testing.expectEqual(train_capacity, w.delivered);
+    try std.testing.expectEqual(0, w.missed);
+}
+
+test "a mine fills up until the factory joins, even with three trains" {
+    var w = World.init(9);
+    try std.testing.expect(w.connect(3, 0));
+    try std.testing.expect(w.addTrain());
+    try std.testing.expect(w.addTrain());
+    run(&w, 60);
+    try std.testing.expectEqual(economy.capacity, w.industry.ore);
+    try std.testing.expectEqual(0, w.stations[0].goods_received);
+    try std.testing.expect(w.connect(0, 4));
+    run(&w, 90);
+    try std.testing.expect(w.stations[0].goods_received > 4);
+    try std.testing.expectEqual(0, w.delivered);
+    for (w.stationSlice()) |s| {
+        if (!s.shape.city()) try std.testing.expectEqual(0, s.waiting.len);
+        for (s.waiting.slice()) |dest| try std.testing.expect(dest.city());
+    }
 }
 
 test "routes use only horizontal, vertical, and diagonal segments" {

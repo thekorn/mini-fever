@@ -2,6 +2,7 @@
 //! signage-style stations, and trains whose riders stay readable.
 const std = @import("std");
 const sim = @import("sim.zig");
+const economy = @import("economy.zig");
 const font = @import("font.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
@@ -42,7 +43,7 @@ const amber = rgb(0xFFC659);
 const mint = rgb(0x63DFB0);
 
 /// Station names, in the order the world creates its stations.
-const station_names = [_][]const u8{ "Pine End", "Millbank", "Highmoor" };
+const station_names = [_][]const u8{ "Pine End", "Millbank", "Highmoor", "Ridge Mine", "Bay Factory" };
 
 fn stationName(i: usize) []const u8 {
     return if (i < station_names.len) station_names[i] else "";
@@ -221,6 +222,8 @@ pub const Scene = struct {
 
     fn shape(s: *Scene, kind: sim.Shape, center: Vec2, size: f32, color: Color) void {
         switch (kind) {
+            .mine => s.box(center, .{ 0.7071, 0.7071 }, size * 0.84, size * 0.84, color),
+            .factory => s.roundRect(center, .{ 1, 0 }, size * 1.26, size, size * 0.36, color),
             .circle => s.disc(center, size, color),
             .square => s.roundRect(center, .{ 1, 0 }, size * 0.86, size * 0.86, size * 0.22, color),
             .triangle => {
@@ -400,20 +403,45 @@ pub const Scene = struct {
         s.shape(st.shape, st.pos, r, white);
         s.shape(st.shape, st.pos, r * 0.58, casing);
         switch (st.shape) {
+            .mine => s.shape(.mine, st.pos, 5, amber),
+            .factory => s.loadIcon(.goods, st.pos),
             .square => s.roundRect(st.pos, .{ 1, 0 }, r * 0.3, r * 0.3, 1.5, coral),
             else => s.shape(st.shape, st.pos, r * 0.24, white),
         }
 
         const name = stationName(i);
         const label: TextStyle = .{ .size = 14, .bold = true, .tracking = 0.9, .@"align" = .center, .halo = true };
-        s.text(name, st.pos[0], st.pos[1] + r + 14, label);
+        const name_y = if (st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
+        s.text(name, st.pos[0], name_y, label);
         if (on_line) {
             // A line chip after the name, like the T1 sign on the platform.
             const chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
-            const chip_y = st.pos[1] + r + 21;
+            const chip_y = name_y + 7;
             s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, coral);
             s.text("T1", chip_x, chip_y - 4.5, .{ .size = 9, .color = background, .bold = true, .@"align" = .center });
         }
+
+        var buf: [64]u8 = undefined;
+        const x = st.pos[0];
+        if (!st.shape.city()) {
+            const y = st.pos[1] - 89;
+            const mine = st.shape == .mine;
+            const e = w.industry;
+            const color = if (mine) amber else mint;
+            const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
+            const half: f32 = if (mine) 112 else 180;
+            s.roundRect(.{ x, y + 14 }, .{ 1, 0 }, half + 1, 23, 7, border);
+            s.roundRect(.{ x, y + 14 }, .{ 1, 0 }, half, 22, 6, panel);
+            s.text(recipe, x, y, .{ .size = 11, .color = color, .bold = true, .@"align" = .center });
+            const stock = if (mine)
+                std.mem.print(&buf, "Mined {d}  /  Stock {d}/{d}", .{ e.mined, e.ore, economy.capacity }) catch unreachable
+            else
+                std.mem.print(&buf, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{ e.workers, e.factory_ore, e.made, e.goods, economy.capacity }) catch unreachable;
+            s.text(stock, x, y + 19, .{ .size = 9, .@"align" = .center });
+            return;
+        }
+        const city = std.mem.print(&buf, "Workers out  /  {d} goods in", .{st.goods_received}) catch unreachable;
+        s.text(city, x, st.pos[1] + 56, .{ .size = 8, .color = if (st.goods_received > 0) mint else muted, .@"align" = .center, .halo = true });
 
         // Waiting passengers stand on a platform board above the station.
         const n = st.waiting.len;
@@ -431,6 +459,20 @@ pub const Scene = struct {
             const row: f32 = @floatFromInt(k / 6);
             const first = center - Vec2{ half_len - 14.5, half_height - 11 };
             s.shape(dest, first + Vec2{ col * 15, row * 15 }, 5, white);
+        }
+    }
+
+    fn loadIcon(s: *Scene, load: economy.Load, p: Vec2) void {
+        switch (load) {
+            .miner, .maker => {
+                s.disc(p - Vec2{ 0, 3 }, 2.8, white);
+                s.roundRect(p + Vec2{ 0, 3 }, .{ 1, 0 }, 4.6, 2.4, 2, white);
+            },
+            .ore => s.shape(.mine, p, 5, amber),
+            .goods => {
+                s.box(p, .{ 1, 0 }, 5.5, 4.5, mint);
+                s.box(p, .{ 1, 0 }, 0.8, 4.5, casing);
+            },
         }
     }
 
@@ -452,6 +494,16 @@ pub const Scene = struct {
             const side: f32 = if (k < 3) -4.6 else 4.6;
             s.shape(dest, pose.pos + front * splat(along) + across * splat(side), 4, background);
         }
+        if (t.wagon.count() > 0) {
+            const half = @as(f32, @floatFromInt(t.wagon.count())) * 8;
+            const side = if (pose.dir[0] < 0) pose.dir else -pose.dir;
+            const center = pose.pos + Vec2{ side[1], -side[0] } * splat(33 + half * @abs(front[1]));
+            s.roundRect(center, .{ 1, 0 }, half + 5, 11, 6, white);
+            s.roundRect(center, .{ 1, 0 }, half + 3, 9, 4, casing);
+            var loads = t.wagon.iterator();
+            var offset = 8 - half;
+            while (loads.next()) |load| : (offset += 16) s.loadIcon(load, center + Vec2{ offset, 0 });
+        }
     }
 
     fn drawBars(s: *Scene, w: *const sim.World, ui: Ui) void {
@@ -469,6 +521,14 @@ pub const Scene = struct {
         s.disc(mark + Vec2{ 13, 12 }, 3.5, panel);
         s.text("Rill Bay", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
         s.text("Signal board", 60 + textWidth("Rill Bay", .{ .size = 15, .tracking = 0.4 }) + 16, 25, .{ .size = 8, .color = muted, .tracking = 1.6 });
+
+        var total: u32 = 0;
+        for (w.stations[0..w.station_count]) |st| total += st.goods_received;
+        const goods = std.mem.print(&buf, "Goods in cities  {d}", .{total}) catch unreachable;
+        for ([_]economy.Load{ .miner, .ore, .goods }, [_][]const u8{ "Worker", "Ore", goods }, [_]f32{ 395, 501, 580 }) |load, title, x| {
+            s.loadIcon(load, .{ x, 28 });
+            s.text(title, x + 14, 23, .{ .size = 10, .color = if (load == .goods) mint else white, .bold = true });
+        }
 
         const minutes: u32 = (17 * 60 + 42 + @as(u32, @intFromFloat(w.elapsed * 1.8))) % (24 * 60);
         const clock = std.mem.print(&buf, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 }) catch unreachable;

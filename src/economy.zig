@@ -10,6 +10,8 @@ pub const Economy = struct {
     workers: u8 = 0,
     factory_ore: u8 = 0,
     goods: u8 = 0,
+    mined: u32 = 0,
+    made: u32 = 0,
 
     /// Reserve space for deliveries already on the way, even on a different train.
     pub fn dispatch(e: *Economy, load: Load, in_transit: usize) bool {
@@ -31,7 +33,10 @@ pub const Economy = struct {
 
     pub fn receive(e: *Economy, load: Load) void {
         switch (load) {
-            .miner => e.ore += 1,
+            .miner => {
+                e.ore += 1;
+                e.mined += 1;
+            },
             .maker => e.workers += 1,
             .ore => e.factory_ore += 1,
             .goods => unreachable, // Credited directly to the receiving city.
@@ -44,6 +49,7 @@ pub const Economy = struct {
         e.workers -= 1;
         e.factory_ore -= 1;
         e.goods += 1;
+        e.made += 1;
     }
 };
 
@@ -56,14 +62,14 @@ test "production waits for both inputs and resumes when a crate ships" {
     e.receive(.ore);
     try std.testing.expect(!e.dispatch(.goods, 0));
     e.receive(.maker);
-    try std.testing.expectEqual(Economy{ .goods = 1 }, e);
+    try std.testing.expectEqual(Economy{ .mined = 1, .made = 1, .goods = 1 }, e);
     for (1..capacity) |_| {
         e.receive(.maker);
         e.receive(.ore);
     }
     e.receive(.maker);
     e.receive(.ore);
-    try std.testing.expectEqual(Economy{ .goods = capacity, .workers = 1, .factory_ore = 1 }, e);
+    try std.testing.expectEqual(Economy{ .mined = 1, .made = capacity, .goods = capacity, .workers = 1, .factory_ore = 1 }, e);
     try std.testing.expect(e.dispatch(.goods, 0));
-    try std.testing.expectEqual(Economy{ .goods = capacity }, e);
+    try std.testing.expectEqual(Economy{ .mined = 1, .made = capacity + 1, .goods = capacity }, e);
 }
