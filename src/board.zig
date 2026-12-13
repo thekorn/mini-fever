@@ -1,0 +1,62 @@
+//! Shared by map input, scene drawing and the renderer. Fixed for a live session.
+const std = @import("std");
+const sim = @import("sim.zig");
+const Vec2 = sim.Vec2;
+const splat = sim.splat;
+
+pub const Vertex = extern struct { pos: [3]f32, color: [4]f32 };
+pub const Color = [4]f32;
+pub const pick_radius = 34;
+pub const top_bar = 56;
+pub const bottom_bar = 52;
+pub const board_size: Vec2 = .{ 1280, 720 };
+pub const map_size = board_size - Vec2{ 0, top_bar + bottom_bar };
+pub const map_center = Vec2{ 0, top_bar } + map_size * splat(0.5);
+pub const fit_zoom = @reduce(.Min, map_size / sim.world_size);
+
+pub fn overMap(p: Vec2) bool {
+    return p[0] >= 0 and p[0] < board_size[0] and p[1] >= top_bar and p[1] < board_size[1] - bottom_bar;
+}
+
+pub const Camera = struct {
+    offset: Vec2 = .{ 0, 0 },
+    zoom: f32 = 1,
+    target: f32 = 1,
+    anchor: Vec2 = .{ 0, 0 },
+
+    pub fn project(cam: Camera, point: Vec2) Vec2 {
+        return point * splat(cam.zoom) + cam.offset;
+    }
+
+    pub fn unproject(cam: Camera, point: Vec2) Vec2 {
+        return (point - cam.offset) / splat(cam.zoom);
+    }
+
+    pub fn update(cam: *Camera, dt: f32, pointer: Vec2, scroll: f32, pan: Vec2) void {
+        cam.anchor += pan;
+        cam.offset += pan;
+        if (scroll != 0) {
+            cam.anchor = pointer;
+            cam.target = std.math.clamp(cam.target * @exp2(scroll / 5), fit_zoom, 5);
+        }
+        if (cam.zoom != cam.target) {
+            const focus = cam.unproject(cam.anchor);
+            cam.zoom += (cam.target - cam.zoom) * (1 - @exp(-18 * dt));
+            if (@abs(cam.target - cam.zoom) < 0.0001) cam.zoom = cam.target;
+            cam.offset = cam.anchor - focus * splat(cam.zoom);
+        }
+        // Center each axis once the entire region fits between the bars.
+        const centered = map_center - (sim.world_min + sim.world_size * splat(0.5)) * splat(cam.zoom);
+        const travel = @max(splat(0), sim.world_size * splat(cam.zoom) - map_size) * splat(0.5);
+        cam.offset = @max(centered - travel, @min(centered + travel, cam.offset));
+    }
+};
+
+/// What the player is doing with the mouse, for drawing previews and highlights.
+pub const Ui = struct {
+    cursor: Vec2,
+    hover: ?usize,
+    drag_from: ?usize,
+    paused: bool,
+    rejected_cost: ?u64,
+};

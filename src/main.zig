@@ -4,6 +4,9 @@ const std = @import("std");
 const c = @import("c");
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
+const board_view = @import("board.zig");
+const frame = @import("frame.zig");
+const Live = @import("live.zig");
 const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
 const Server = @import("debug_server.zig").Server;
@@ -54,7 +57,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var world = sim.World.init(c.glfwGetTimerValue());
     var playing = false;
-    var drawing: scene.Scene = .{ .vertices = &vertex_storage };
+    var live = Live{ .dir = init.environ.getPosix("MINI_FEVER_LIVE") orelse "" };
+    defer live.close();
     var camera = scene.Camera{};
     var pan_from: ?sim.Vec2 = null;
     var drag_from: ?usize = null;
@@ -101,14 +105,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         const over_map = !captured and scene.overMap(pointer);
         if (fit == .pressed) {
-            camera.target = scene.fit_zoom;
+            camera.target = board_view.fit_zoom;
             camera.anchor = scene.board_size * sim.splat(0.5);
         }
         const pan = if (pan_from) |start| pointer - start else sim.splat(0);
         camera.update(dt, pointer, if (over_map) scroll else 0, pan);
         scroll = 0;
         const cursor = camera.unproject(pointer);
-        const hover = if (over_map) world.stationAt(cursor, @max(scene.pick_radius, 16 / camera.zoom)) else null;
+        const hover = if (over_map) world.stationAt(cursor, @max(board_view.pick_radius, 16 / camera.zoom)) else null;
 
         // Choose the gesture once, so passing over a station never steals a pan.
         if (over_map and left == .pressed and pan_from == null) drag_from = hover;
@@ -154,8 +158,15 @@ pub fn main(init: std.process.Init.Minimal) !void {
             c.glfwSetWindowTitle(window, &title);
         }
 
-        drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost }, camera);
-        try renderer.draw(drawing.items(), scene.board_size, scene.background);
+        if (live.dir.len != 0) live.poll();
+        var view = frame.Frame{
+            .world = &world,
+            .camera = camera,
+            .ui = .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost },
+            .vertices = &vertex_storage,
+        };
+        const count = live.draw(&view);
+        try renderer.draw(vertex_storage[0..count], scene.board_size, view.background);
     }
 }
 
