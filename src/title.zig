@@ -27,6 +27,7 @@ const coral = rgb(0xFF7961);
 const mint = rgb(0x40DCB1);
 const light = rgb(0xFFCF7C);
 pub const background = ink;
+pub const start_area = ui.Rect{ .min = .{ -124, 316 }, .size = .{ 248, 64 } };
 
 /// Draws one frame and returns whether the player started the game.
 pub fn draw(canvas: *Scene, controls: *ui.Ui, size: Vec2, time: f32) bool {
@@ -38,7 +39,7 @@ pub fn draw(canvas: *Scene, controls: *ui.Ui, size: Vec2, time: f32) bool {
     p.wordmark();
     return controls.button(canvas, .{
         .label = "Start Game",
-        .area = .{ .min = .{ -124, 316 }, .size = .{ 248, 64 } },
+        .area = start_area,
         .face = mint,
         .hover = white,
         .ink = ink,

@@ -5,6 +5,8 @@ const board = @import("board.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
+const title = @import("title.zig");
+const controls = @import("ui.zig");
 
 var vertices: [1 << 18]scene.Vertex = undefined;
 var world: sim.World = undefined;
@@ -13,6 +15,31 @@ var ui: scene.Ui = .{ .cursor = .{ 0, 0 }, .hover = null, .drag_from = null, .pa
 var pointer: sim.Vec2 = .{ -1, -1 };
 var panning = false;
 var notice_left: f32 = 0;
+
+var title_ui = controls.Ui{};
+var title_window: sim.Vec2 = undefined;
+var title_layout: [6]f32 = undefined;
+
+/// Return the scene dimensions and the accessible button's bounds in CSS pixels.
+export fn titleLayout(width: f32, height: f32) [*]const f32 {
+    var drawing = scene.Scene{ .vertices = &vertices };
+    title_window = .{ width, height };
+    const size = title_ui.begin(&drawing, title_window, title.design, pointer, .none);
+    const scale = title_window / size;
+    const origin = (title.start_area.min + drawing.camera.offset) * scale;
+    const extent = title.start_area.size * scale;
+    title_layout = .{ size[0], size[1], origin[0], origin[1], extent[0], extent[1] };
+    return &title_layout;
+}
+
+/// A zero count hands the canvas to the board after a successful release.
+export fn titleFrame(time: f32, x: f32, y: f32, press_edge: bool, release_edge: bool) usize {
+    var drawing = scene.Scene{ .vertices = &vertices };
+    const edge: controls.Edge = if (press_edge) .pressed else if (release_edge) .released else .none;
+    const size = title_ui.begin(&drawing, title_window, title.design, .{ x, y }, edge);
+    if (title.draw(&drawing, &title_ui, size, time)) return 0;
+    return drawing.len;
+}
 
 export fn start(seed: u32) void {
     world = sim.World.init(seed);

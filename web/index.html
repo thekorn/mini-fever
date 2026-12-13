@@ -7,28 +7,18 @@
     body { margin: 0; background: #091828; color: #edf6ff; font-family: system-ui, sans-serif;
            display: grid; place-items: center; height: 100dvh; overflow: hidden; }
     canvas { width: min(100vw, 177.7778dvh); aspect-ratio: 16/9; touch-action: none; }
-    main { position: absolute; inset: 0; text-align: center; background: #102843 url(bay.svg) center / cover;
-           font-size: min(1vw, 1.6dvh); }
-    h1 { margin: 0; padding-top: 14dvh; font: 900 9em/1.15 system-ui, sans-serif; letter-spacing: -.075em; }
-    span { color: #ff806b; }
-    p { margin: 1em auto 2em; font-size: max(14px, 1.35em); color: #d3e8f6; }
-    button { border: 0; border-radius: 3em; background: #ff816a; color: #101f32; cursor: pointer;
-             padding: .85em 2em; font: 750 max(16px, 1.5em) system-ui, sans-serif; box-shadow: 0 4px #a64543; }
-    button::after { content: '▶'; margin-left: 1em; font-size: .75em; }
-    button:hover { background: #ffa08c; }
+    canvas.title { width: 100vw; height: 100dvh; }
+    main { text-align: center; padding: 1em; }
+    button { position: absolute; background: transparent; padding: 0; border: 0; border-radius: 14px;
+             cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
     button:focus-visible { outline: 3px solid white; outline-offset: 6px; }
-    button:active { transform: translateY(3px); box-shadow: none; }
-    @media (orientation: portrait) {
-        main { background-size: auto 78%; background-position: center bottom; background-repeat: no-repeat; }
-        h1 { font-size: 15em; padding-top: 24dvh; }
-    }
 </style>
 <main>
-    <h1>mini <span>fever</span></h1>
-    <p role="status">Connect stations. Get passengers home.</p>
-    <button disabled>Loading…</button>
+    <h1>mini fever</h1>
+    <p role="status">Loading…</p>
     <noscript>Enable JavaScript to play.</noscript>
 </main>
-<canvas hidden aria-label="Railway map. Drag between stations to build a line. Drag empty land to pan, scroll to zoom, or press 0 to fit the map."></canvas>
+<canvas hidden class="title" aria-hidden="true" aria-label="Railway map. Drag between stations to build a line. Drag empty land to pan, scroll to zoom, or press 0 to fit the map."></canvas>
+<button hidden aria-label="Start Game"></button>
 <script type="module" src="game.js"></script>
 </html>

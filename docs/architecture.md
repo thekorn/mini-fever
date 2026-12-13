@@ -6,7 +6,7 @@ Mini Fever runs the same Zig simulation and draws the same board on desktop and 
 
 [Editable Excalidraw overview](architecture.excalidraw)
 
-The diagram follows the board during play. On desktop, the [title screen](../src/title.zig) sends its own scene to Vulkan before play starts. The [Developer panel](../src/panel.zig) uses Dear ImGui to draw over the board without adding triangles to the shared scene.
+The diagram follows the board during play. Before play, both hosts draw the same animated [title screen](../src/title.zig). [Zig controls](../src/ui.zig) fit the scene to the window and handle presses and releases on Start Game. On desktop, the [Developer panel](../src/panel.zig) uses Dear ImGui to draw over the board without adding triangles to the shared scene.
 
 ## Who owns a frame?
 
@@ -39,7 +39,7 @@ Extending a line uses the same `connect` call but requires an existing end and a
 
 | Stage | Native (`zig build run`) | Browser (`zig build web`) |
 | --- | --- | --- |
-| Start | [main.zig](../src/main.zig) opens a GLFW window. [title.zig](../src/title.zig) draws the animated bay with scene primitives. [ui.zig](../src/ui.zig) draws Start Game and handles pointer input in the same coordinates. | [index.html](../web/index.html) and [game.js](../web/game.js) start the game in the tab. [web.zig](../src/web.zig) holds the world in WebAssembly memory. |
+| Start | [main.zig](../src/main.zig) passes the GLFW window size, clock and pointer to the title screen. | [game.js](../web/game.js) calls `titleFrame` in [web.zig](../src/web.zig). `titleLayout` positions a transparent [HTML button](../web/index.html) over the Zig control for keyboard and screen reader access. |
 | Drive a frame | The loop polls GLFW and detects presses and releases by comparing button states. | Pointer and keyboard events call Zig exports. `requestAnimationFrame` supplies the clock for `frame(dt)`. |
 | Build geometry | [frame.draw](../src/frame.zig) calls `drawWorld`, sets the background and returns the vertex count. | `frame` calls `drawWorld` directly and returns the count. `vertexData()` exposes the buffer address. |
 | Present | [vk.zig](../src/vk.zig) submits the vertices to Vulkan for both screens. It initializes ImGui on the first gameplay frame and submits the panel after the board. | JavaScript reads 28 bytes per vertex from WebAssembly memory, uploads them to WebGL 2 and calls `drawArrays` on the canvas. |
