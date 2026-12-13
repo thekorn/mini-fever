@@ -656,14 +656,20 @@ pub const Scene = struct {
             // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
             for (w.trainSlice(), 0..) |t, k| {
-                const verb = if (t.moving) "To" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
+                const verb = if (t.moving) "To" else if (t.holding_for != null) "Holding at" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
                 const sep = if (k > 0) " * " else "";
                 out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
             }
             if (w.services[w.selected].train_count == 1) out.writeAll(" aboard") catch {};
             break :blk out.buffered();
         } else "Drag between two stations to open the line";
-        s.text(status, 232, mid - 4.5, .{ .size = 9, .color = status_color, .tracking = 1.1 });
+        // An open line shows its freight setting under what its trains are doing.
+        const setting = built and ui.drag_from == null and ui.rejected_cost == null;
+        s.text(status, 232, mid - @as(f32, if (setting) 10 else 4.5), .{ .size = 9, .color = status_color, .tracking = 1.1 });
+        if (setting) {
+            const policy = std.mem.print(&buf, "F freight * {s}", .{w.services[w.selected].freight.label()}) catch unreachable;
+            s.text(policy, 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
+        }
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
         const controls = std.mem.print(&buf, "0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
         s.text(controls, width - 28, mid - 10, hint);

@@ -90,6 +90,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const restart = keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R));
         const add_train = keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T));
         const fit = keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0));
+        const freight = keys.update(5, c.glfwGetKey(window, c.GLFW_KEY_F));
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         if (!playing) {
             scroll = 0;
@@ -136,6 +137,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         if (remove == .pressed) world.disconnect();
         if (pause == .pressed) paused = !paused;
+        if (freight == .pressed) world.services[world.selected].freight.toggle();
         if (add_train == .pressed) {
             if (!world.addTrain() and world.services[world.selected].line != null and world.services[world.selected].train_count < sim.max_trains) {
                 rejected_cost = sim.train_price;
@@ -175,7 +177,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 /// Turns polled button states into press and release events.
 const Edges = struct {
-    down: [5]bool = @splat(false),
+    down: [8]bool = @splat(false),
 
     fn update(e: *Edges, slot: usize, state: c_int) enum { none, pressed, released } {
         const was = e.down[slot];

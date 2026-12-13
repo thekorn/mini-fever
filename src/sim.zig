@@ -4,6 +4,7 @@ const std = @import("std");
 const economy = @import("economy.zig");
 const geography = @import("terrain.zig");
 const lighting = @import("light.zig");
+const freight = @import("freight.zig");
 
 pub const starting_budget = 2000;
 pub const track_rate = 1.0;
@@ -238,6 +239,8 @@ pub const Train = struct {
     dist: f32 = 0,
     /// Distance along the route where the current trip started.
     from: f32 = 0,
+    /// The load whose shift this train is holding for, while stopped.
+    holding_for: ?economy.Load = null,
 };
 
 /// One line and the trains that run on it.
@@ -245,6 +248,8 @@ pub const Service = struct {
     line: ?Line = null,
     trains: [max_trains]Train = undefined,
     train_count: usize = 0,
+    /// Whether trains hold for a shift in progress. Survives removing the line.
+    freight: freight.Policy = .wait,
 
     pub fn trainSlice(s: *const Service) []const Train {
         return s.trains[0..s.train_count];
@@ -570,7 +575,7 @@ pub const World = struct {
         }
     }
 
-    fn transfer(w: *World, t: *Train, here: *Station, ahead: std.EnumSet(Shape)) bool {
+    fn transfer(w: *World, t: *Train, here: *Station, ahead: std.EnumSet(Shape), policy: freight.Policy) bool {
         const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or ahead.contains(.triangle);
         // Unload before loading so this train can take the output of its own delivery.
         for (std.enums.values(economy.Load)) |load| {
@@ -599,14 +604,15 @@ pub const World = struct {
                 .goods => here.shape == .factory and city_ahead,
             };
             if (!ships or t.wagon.contains(load)) continue;
-            // Wait for an active shift only if this train can take its output onward.
-            if (load == .goods and w.industry.goods == 0 and w.industry.making()) return true;
             var incoming: usize = 0;
             for (&w.services) |*service| {
                 for (service.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
             }
-            if (load == .ore and w.industry.ore == 0 and w.industry.miners > 0 and
-                w.industry.factory_ore + incoming < economy.capacity) return true;
+            // Hold for an active shift only if this train can take its output onward.
+            if (policy.shouldWait(&w.industry, load, incoming)) {
+                t.holding_for = load;
+                return true;
+            }
             if (!w.industry.dispatch(load, incoming)) continue;
             t.wagon.insert(load);
             return true;
@@ -643,11 +649,12 @@ pub const World = struct {
         var done = false;
         while (!done and t.board_timer >= board_interval) {
             t.board_timer -= board_interval;
+            t.holding_for = null;
             if (t.riders.take(here.shape)) {
                 w.delivered += 1;
                 here.light.arrive();
                 w.earn(here, fare);
-            } else if (w.transfer(t, here, ahead)) {
+            } else if (w.transfer(t, here, ahead, s.freight)) {
                 continue;
             } else if (t.riders.full()) {
                 done = true;

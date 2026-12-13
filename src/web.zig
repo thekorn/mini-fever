@@ -83,6 +83,10 @@ export fn addTrain() void {
     notice_left = 3;
 }
 
+export fn toggleFreight() void {
+    world.services[world.selected].freight.toggle();
+}
+
 export fn delivered() u32 {
     return world.delivered;
 }

@@ -199,6 +199,33 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expectEqual(0, w.missed);
 }
 
+test "a ready-only line leaves the factory without its crate and delivers riders sooner" {
+    var arrived: [2]f32 = undefined;
+    var crates: [2]u32 = undefined;
+    for ([_]@import("freight.zig").Policy{ .wait, .ready_only }, &arrived, &crates) |policy, *at, *goods| {
+        var w = quietWorld();
+        for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
+        try std.testing.expect(w.connect(0, 3) and w.connect(3, 4) and w.connect(4, 1));
+        w.services[0].freight = policy;
+        run(&w, 14);
+        const t = &w.services[0].trains[0];
+        // Both workers got off either way. Only the waiting train brought the ore along, so
+        // only its factory has a shift running; the other left the ore at the mine.
+        try std.testing.expectEqual(policy == .wait, w.industry.factory_time > 0);
+        try std.testing.expectEqual(@as(u8, if (policy == .wait) 0 else 1), w.industry.ore);
+        try std.testing.expectEqual(policy == .wait, t.stop == 2 and !t.moving);
+        try std.testing.expectEqual(if (policy == .wait) economy.Load.goods else null, t.holding_for);
+        while (w.delivered < train_capacity) w.update(1.0 / 60.0);
+        at.* = w.elapsed;
+        // Riders get off before the wagon is unloaded.
+        run(&w, 1);
+        goods.* = w.stations[1].goods_received;
+    }
+    try std.testing.expectEqual([2]u32{ 1, 0 }, crates);
+    // The waiting train holds through a three-second shift at the mine and five at the factory.
+    try std.testing.expect(arrived[0] - arrived[1] > 5);
+}
+
 test "a mine fills up until the factory joins, even with three trains" {
     var w = World.init(9);
     w.addBudget();

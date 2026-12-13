@@ -74,7 +74,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory zig-out/web
 
 Open <http://127.0.0.1:8000/> and choose **Start Game**. Use HTTP because the page fetches `mini-fever.wasm`. You can also serve the contents of `zig-out/web` from any static web server. Rebuild and reload after changing the game or page.
 
-Drag from Pine End to Highmoor or Millbank to start carrying passengers. Drag from either end to extend the route. Drag empty land to pan, scroll over the map to zoom, and press **0** to see the whole region. **T** buys a train, **Space** pauses or resumes, **Backspace** or a right-click on the track removes the line, and **R** starts a fresh map.
+Drag from Pine End to Highmoor or Millbank to start carrying passengers. Drag from either end to extend the route. Drag empty land to pan, scroll over the map to zoom, and press **0** to see the whole region. **T** buys a train, **F** switches the line between waiting for freight and taking only what is ready, **Space** pauses or resumes, **Backspace** or a right-click on the track removes the line, and **R** starts a fresh map.
 
 Use a desktop browser with WebAssembly, WebGL 2, a mouse and a keyboard. The Zig simulation and scene run locally in the tab. WebGL draws the same triangles as Vulkan. Reloading loses the game, and background tabs can slow or suspend play. Music, the developer panel and the debug socket are native only.
 
@@ -90,7 +90,7 @@ Each new game generates a landscape from elevation. You might get an inland lake
 
 The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. A town sends passengers once the line serves it, and only toward town shapes the line reaches. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
-Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. When storage fills, production waits for a pickup.
+Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. Press **F** to switch the line to ready only: its trains still drop off workers and ore and load stock that is ready, but never hold for a shift. Press F again to wait for freight. The footer shows the setting, and a train that is holding says so. When storage fills, production waits for a pickup.
 
 The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
 
@@ -104,6 +104,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Press T to add a train to T1, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
+- Press F to switch the line between waiting for freight and ready only. The footer shows the current setting.
 - Space pauses, R starts a new game, and Esc quits.
 - Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.

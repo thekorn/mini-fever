@@ -94,7 +94,7 @@ function play(game, draw) {
         game.zoom(Math.max(-5, Math.min(5, -steps)));
     };
     const controls = { Digit0: game.fit, Space: game.pause, Backspace: game.disconnect,
-                       KeyT: game.addTrain, KeyR: restart };
+                       KeyT: game.addTrain, KeyF: game.toggleFreight, KeyR: restart };
     window.onkeydown = event => {
         if (event.ctrlKey || event.metaKey || event.altKey || !controls[event.code]) return;
         event.preventDefault();
