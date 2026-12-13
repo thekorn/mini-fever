@@ -10,7 +10,9 @@ const Live = @import("live.zig");
 const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
 const Server = @import("debug_server.zig").Server;
+const audio = @import("audio.zig");
 
+var player = @import("Player.zig"){};
 var vertex_storage: [vk.max_vertices]scene.Vertex = undefined;
 var scroll: f32 = 0;
 var quitting = std.atomic.Value(bool).init(false);
@@ -40,8 +42,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer renderer.deinit();
 
     var music = @import("Music.zig"){};
-    if (!c.musicInit()) std.log.warn("Audio unavailable, continuing without music", .{});
-    defer c.musicShutdown();
+    player.target.store(music.gain(), .monotonic);
+    if (!audio.init(&player)) std.log.warn("Audio unavailable, continuing without music", .{});
+    defer audio.deinit();
 
     // Leave cleanup to the game loop so terminal exits also remove the socket.
     const action: std.posix.Sigaction = .{
@@ -73,7 +76,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
         if (server) |*s| if (s.poll(&world, &paused, &playing, &music)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
-        defer c.musicVolume(music.gain());
+        defer player.target.store(music.gain(), .monotonic);
         const now = c.glfwGetTime();
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;

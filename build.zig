@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // GLFW and Vulkan C headers, translated to a Zig module named "c".
+    // GLFW, Vulkan and SDL3 headers, translated to a Zig module named "c".
     const c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
         .target = target,
@@ -50,7 +50,6 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe_mod.addCSourceFile(.{ .file = b.path("src/panel.cpp") });
-    exe_mod.addCSourceFile(.{ .file = b.path("src/music.cpp") });
     exe_mod.addCSourceFile(.{ .file = b.path("src/title.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
