@@ -48,6 +48,15 @@ pub const Shape = enum {
     pub fn city(shape: Shape) bool {
         return shape != .mine and shape != .factory;
     }
+
+    /// Whether a train can unload `load` at a station of this shape.
+    pub fn accepts(shape: Shape, load: Economy.Load) bool {
+        return switch (load) {
+            .miner => shape == .mine,
+            .maker, .ore => shape == .factory,
+            .goods => shape.city(),
+        };
+    }
 };
 
 /// The original district stays at the center of the region.
@@ -529,9 +538,21 @@ pub const World = struct {
         w.balance += 1000;
     }
 
+    /// The octilinear leg's length times the track rate, rounded up. It is measured from
+    /// the straight and diagonal parts in f64 rather than by summing the drawn f32 segments,
+    /// whose rounding depends on the direction and can push a whole length past the next unit.
     pub fn trackCost(w: *const World, a: usize, b: usize) u64 {
-        const leg = Route.octilinear(w.stations[a].pos, w.stations[b].pos);
-        return @intFromFloat(@ceil(leg.totalLength() * track_rate));
+        assert(a < w.station_count);
+        assert(b < w.station_count);
+        const pos_a = w.stations[a].pos;
+        const pos_b = w.stations[b].pos;
+        const dx = @abs(@as(f64, pos_a[0]) - @as(f64, pos_b[0]));
+        const dy = @abs(@as(f64, pos_a[1]) - @as(f64, pos_b[1]));
+        const diagonal = @min(dx, dy);
+        const straight = @max(dx, dy) - diagonal;
+        const leg = straight + diagonal * std.math.sqrt2;
+        assert(std.math.isFinite(leg));
+        return @intFromFloat(@ceil(leg * track_rate));
     }
 
     pub fn connectionCost(w: *const World, a: usize, b: usize) u64 {
@@ -800,12 +821,7 @@ pub const World = struct {
             ahead.contains(.triangle);
         // Unload before loading so this train can take the output of its own delivery.
         for (std.enums.values(Economy.Load)) |load| {
-            const accepts = switch (load) {
-                .miner => here.shape == .mine,
-                .maker, .ore => here.shape == .factory,
-                .goods => here.shape.city(),
-            };
-            if (!accepts or !t.wagon.contains(load)) continue;
+            if (!here.shape.accepts(load) or !t.wagon.contains(load)) continue;
             t.wagon.remove(load);
             if (load == .goods) {
                 here.goods_received += 1;

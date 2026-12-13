@@ -28,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
 
     const env = Env.init(init.environ_map);
 
+    std.testing.environ = init.minimal.environ;
     std.testing.io_instance = .init(init.gpa, .{
         .argv0 = .init(init.minimal.args),
         .environ = init.minimal.environ,
@@ -63,7 +64,7 @@ pub fn main(init: std.process.Init) !void {
             try after_each.append(allocator, t);
         }
     }
-    _ = std.testing.allocator_instance.deinit();
+    const setup_leaked = hooksLeaked("setup");
 
     for (builtin.test_functions) |t| {
         if (isSetup(t) or isTeardown(t) or isAfterEach(t)) {
@@ -170,6 +171,7 @@ pub fn main(init: std.process.Init) !void {
             };
         }
     }
+    const teardown_leaked = hooksLeaked("teardown");
 
     if (env.filter) |f| {
         if (named_run_count == 0) {
@@ -195,7 +197,9 @@ pub fn main(init: std.process.Init) !void {
     Printer.fmt("\n", .{});
     try slowest.display();
     Printer.fmt("\n", .{});
-    std.process.exit(if (fail == 0 and leak == 0 and log_err_count == 0) 0 else 1);
+    const hooks_leaked = setup_leaked or teardown_leaked;
+    const passed = fail == 0 and leak == 0 and !hooks_leaked and log_err_count == 0;
+    std.process.exit(if (passed) 0 else 1);
 }
 
 // Matches the pinned Zig runner's logFn: count error-level messages and print only those at or
@@ -372,6 +376,14 @@ fn initTestAllocator() void {
         .canary = 0xc3a701ba,
         .check_write_after_free = true,
     });
+}
+
+// Each hook phase gets a fresh test allocator, so whatever it still holds at the end of the
+// phase leaked. SafeAllocator logs each leak as an error, but names no phase.
+fn hooksLeaked(comptime phase: []const u8) bool {
+    if (std.testing.allocator_instance.deinit() == 0) return false;
+    Printer.status(.fail, "\n{s}\n" ++ phase ++ " hooks - Memory Leak\n{s}\n", .{ BORDER, BORDER });
+    return true;
 }
 
 fn isSetup(t: std.lang.TestFn) bool {

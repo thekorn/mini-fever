@@ -254,8 +254,16 @@ const Game = struct {
             const pan_held = held.get(.middle) or (held.get(.left) and gesture.drag_from == null);
             gesture.pan_from = if (pan_held) input.pointer else null;
         }
+        // Backspace removes the selected line and drops the drag, even one pressed or released
+        // in this frame, so its release never builds track once the line is gone.
+        if (controls.commands.get(.remove_line) == .pressed) {
+            game.world.disconnect();
+            gesture.drag_from = null;
+            gesture.move_end = false;
+            return;
+        }
         if (left == .released) game.finishDrag(pointing.hover, input.now_s);
-        // Right-click a line to remove it, or press Backspace to remove the selected one.
+        // Right-click a line to remove it.
         const right = controls.buttons.get(.right);
         if (right == .pressed and input.over_map and gesture.drag_from == null) {
             if (network.lineAt(&game.world, pointing.cursor, 24)) |index| {
@@ -286,7 +294,6 @@ const Game = struct {
 
     fn applyCommands(game: *Game, input: MapInput) void {
         const commands = input.controls.commands;
-        if (commands.get(.remove_line) == .pressed) game.world.disconnect();
         if (commands.get(.pause) == .pressed) game.paused = !game.paused;
         if (commands.get(.freight) == .pressed) game.selectedService().freight.toggle();
         if (commands.get(.train) == .pressed) {

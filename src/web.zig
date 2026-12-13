@@ -59,12 +59,12 @@ export fn titleFrame(time: f32, x: f32, y: f32, press_edge: bool, release_edge: 
     return drawing.len;
 }
 
+/// Starts the first game and every restart. Like the native R, a restart keeps the pause.
 export fn start(seed: u32) void {
     world.init(seed);
     camera = .{};
     cancel();
     overlay.rejected_cost = null;
-    overlay.paused = false;
 }
 
 /// Finds the board point and station under the pointer after a camera change.
@@ -97,7 +97,7 @@ export fn press(button: u32, shift: bool) void {
         1 => panning = true,
         2 => if (network.lineAt(&world, overlay.cursor, 24)) |index| {
             world.selected = index;
-            world.disconnect();
+            disconnect();
         },
         else => {},
     }
@@ -139,8 +139,11 @@ export fn pause() void {
     overlay.paused = !overlay.paused;
 }
 
+/// Removes the selected line and drops a drag on it, so the release builds nothing.
 export fn disconnect() void {
     world.disconnect();
+    overlay.drag_from = null;
+    overlay.move_end = false;
 }
 
 export fn addTrain() void {

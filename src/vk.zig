@@ -397,13 +397,12 @@ pub const Renderer = struct {
         assert(r.resolved.image == null);
         var caps: c.VkSurfaceCapabilitiesKHR = undefined;
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(r.physical, r.surface, &caps));
-        const chosen = try r.chooseSurfaceFormat();
+        const transfer_dst = caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT != 0;
+        const chosen = try r.chooseSurfaceFormat(r.mutable_format or transfer_dst);
         const draw_format = unormEquivalent(chosen.format) orelse chosen.format;
         const mutable = draw_format != chosen.format and r.mutable_format;
         const copy = draw_format != chosen.format and !r.mutable_format;
-        if (copy and caps.supportedUsageFlags & c.VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0) {
-            return error.NoUnormPresentationPath;
-        }
+        if (copy) assert(transfer_dst);
         if (chosen.format != r.surface_format.format) {
             log.info("swapchain format {d}, drawn as {d}", .{ chosen.format, draw_format });
         }
@@ -480,10 +479,8 @@ pub const Renderer = struct {
         );
     }
 
-    /// Keeps the current format while the surface offers it, so a rebuild replaces the
-    /// pipelines only when it must. Otherwise prefers a format that shows the authored colors
-    /// unchanged: UNORM, then sRGB drawn through a UNORM view.
-    fn chooseSurfaceFormat(r: *const Renderer) !c.VkSurfaceFormatKHR {
+    /// An sRGB image needs a mutable view or a byte copy to avoid encoding the colors twice.
+    fn chooseSurfaceFormat(r: *const Renderer, can_use_srgb: bool) !c.VkSurfaceFormatKHR {
         // MoltenVK lists every format in every color space, 60 on an M-series Mac.
         var formats: [128]c.VkSurfaceFormatKHR = undefined;
         var count: u32 = formats.len;
@@ -491,24 +488,38 @@ pub const Renderer = struct {
             c.vkGetPhysicalDeviceSurfaceFormatsKHR(r.physical, r.surface, &count, &formats);
         count = try checkEnumeration(result, count, formats.len, "surface formats");
         if (count == 0) return error.NoSurfaceFormat;
-        const current = r.surface_format;
-        if (current.format != c.VK_FORMAT_UNDEFINED) {
-            for (formats[0..count]) |f| {
-                if (f.format == current.format and f.colorSpace == current.colorSpace) return f;
+        return pickSurfaceFormat(formats[0..count], r.surface_format, can_use_srgb) orelse
+            error.NoUnormPresentationPath;
+    }
+
+    /// Prefer the current format only while it remains usable. A rebuild can lose transfer
+    /// support without dropping the old format from the list.
+    fn pickSurfaceFormat(
+        formats: []const c.VkSurfaceFormatKHR,
+        current: c.VkSurfaceFormatKHR,
+        can_use_srgb: bool,
+    ) ?c.VkSurfaceFormatKHR {
+        assert(formats.len > 0);
+        var unorm: ?c.VkSurfaceFormatKHR = null;
+        var srgb: ?c.VkSurfaceFormatKHR = null;
+        var fallback: ?c.VkSurfaceFormatKHR = null;
+        for (formats) |f| {
+            // Other color spaces require VK_EXT_swapchain_colorspace.
+            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
+            if (f.format == c.VK_FORMAT_UNDEFINED) continue;
+            if (unormEquivalent(f.format) != null) {
+                if (!can_use_srgb) continue;
+                if (srgb == null) srgb = f;
+            } else if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM or
+                f.format == c.VK_FORMAT_R8G8B8A8_UNORM)
+            {
+                if (unorm == null) unorm = f;
+            } else if (fallback == null) {
+                fallback = f;
             }
+            if (f.format == current.format and f.colorSpace == current.colorSpace) return f;
         }
-        // Other color spaces (MoltenVK lists extended and HDR ones) need
-        // VK_EXT_swapchain_colorspace.
-        for (formats[0..count]) |f| {
-            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
-            if (f.format == c.VK_FORMAT_B8G8R8A8_UNORM) return f;
-            if (f.format == c.VK_FORMAT_R8G8B8A8_UNORM) return f;
-        }
-        for (formats[0..count]) |f| {
-            if (f.colorSpace != c.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
-            if (unormEquivalent(f.format) != null) return f;
-        }
-        return formats[0];
+        return unorm orelse srgb orelse fallback;
     }
 
     /// Returns the UNORM format with the same layout as an sRGB swapchain format, or null for

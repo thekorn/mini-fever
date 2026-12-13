@@ -41,6 +41,43 @@ test "the second line opens at any stop and edits preserve exactly one interchan
     try expect(!w.connect(4, 3));
 }
 
+// Pair a valid stop with a missing one when opening and extending each line. Rejection must
+// happen before pricing the missing leg or changing either service.
+test "connections to a station that does not exist are refused in either position" {
+    var w: sim.World = undefined;
+    district(&w);
+    const missing = [_]usize{ w.station_count, w.station_count + 1, std.math.maxInt(usize) };
+    try expectRefused(&w, 0, &missing);
+    try expect(w.connect(0, 1));
+    try expectRefused(&w, 0, &missing);
+    try expectRefused(&w, 1, &missing);
+    w.selected = 1;
+    try expectRefused(&w, 1, &missing);
+    try expect(w.connect(1, 2));
+    try expectRefused(&w, 2, &missing);
+    try expect(network.interchange(&w) == 1);
+}
+
+fn expectRefused(w: *sim.World, valid: usize, missing: []const usize) !void {
+    try expect(network.canStartAt(w, valid));
+    const balance = w.balance;
+    const services = w.services;
+    for (missing) |index| {
+        try expect(!w.canConnect(valid, index));
+        try expect(!w.canConnect(index, valid));
+        try expect(!w.connect(valid, index));
+        try expect(!w.connect(index, valid));
+    }
+    try expect(w.balance == balance);
+    for (&w.services, &services) |*after, *service| {
+        try expect(after.train_count == service.train_count);
+        try expect((after.line == null) == (service.line == null));
+        if (after.line) |*line| {
+            try std.testing.expectEqualSlices(usize, service.line.?.stopSlice(), line.stopSlice());
+        }
+    }
+}
+
 test "selection controls purchases and track picking without changing reach" {
     var w: sim.World = undefined;
     district(&w);

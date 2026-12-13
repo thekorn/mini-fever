@@ -1,5 +1,6 @@
 //! Each train pays for its own minutes in service, starting when it joins the line.
 const std = @import("std");
+const assert = std.debug.assert;
 const sim = @import("sim.zig");
 
 pub const per_minute = 70;
@@ -18,7 +19,14 @@ pub const Cost = struct {
         if (cost.seconds < 60) cost.waiting = false;
     }
 
+    /// Trains already on their way finish the trip, but a parked train stays parked until it
+    /// pays, even when an extension turns its terminal into an intermediate stop.
     pub fn canDepart(cost: *Cost, stop: usize, len: usize) bool {
+        assert(stop < len);
+        if (cost.waiting) {
+            assert(cost.seconds >= 60);
+            return false;
+        }
         cost.waiting = cost.seconds >= 60 and (stop == 0 or stop == len - 1);
         return !cost.waiting;
     }

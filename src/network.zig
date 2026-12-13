@@ -53,6 +53,9 @@ pub fn lineAt(w: *const sim.World, point: sim.Vec2, radius: f32) ?usize {
 }
 
 pub fn canConnect(w: *const sim.World, a: usize, b: usize) bool {
+    // Callers price and build whatever this accepts, so a missing town must stop here.
+    if (a >= w.station_count) return false;
+    if (b >= w.station_count) return false;
     if (a == b) return false;
     const other = 1 - w.selected;
     const line = &(w.services[w.selected].line orelse {

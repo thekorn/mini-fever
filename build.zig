@@ -149,5 +149,32 @@ pub fn build(b: *std.Build) void {
         run_warning_log.expectStdErrMatch("[default] (warn): runner check: warning-level log");
         run_warning_log.expectExitCode(0);
         test_step.dependOn(&run_warning_log.step);
+
+        // The runner must also fail a run whose setup or teardown hooks leak, with every test
+        // passing, and pass one whose hooks free what they allocate.
+        const hooks_check = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/test_runner_hooks_check.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+            .test_runner = .{
+                .path = b.path("src/test_runner.zig"),
+                .mode = .simple,
+            },
+        });
+        for ([_][]const u8{ "none", "setup", "teardown" }) |leak_phase| {
+            const run_hooks = b.addRunArtifact(hooks_check);
+            run_hooks.removeEnvironmentVariable("TEST_FILTER");
+            run_hooks.setEnvironmentVariable("LEAK_PHASE", leak_phase);
+            run_hooks.expectStdErrMatch("1 of 1 test passed");
+            if (std.mem.eql(u8, leak_phase, "none")) {
+                run_hooks.expectExitCode(0);
+            } else {
+                run_hooks.expectStdErrMatch(b.fmt("{s} hooks - Memory Leak", .{leak_phase}));
+                run_hooks.expectExitCode(1);
+            }
+            test_step.dependOn(&run_hooks.step);
+        }
     }
 }

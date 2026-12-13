@@ -286,6 +286,52 @@ test "budget charges the bent leg and first train together, then only new track"
     try std.testing.expectEqual(-train_price, w.stations[platform].transactions[0].amount);
 }
 
+// Summing the drawn f32 segments put these legs on a whole unit one way and just past it the
+// other, so a purchase cost one unit more from one end. Each is just past the unit.
+test "track price is the same from either end" {
+    const Case = struct { seed: u64, a: usize, b: usize, track: u64 };
+    const cases = [_]Case{
+        .{ .seed = 982, .a = 3, .b = 8, .track = 1473 },
+        .{ .seed = 347, .a = 2, .b = 8, .track = 1689 },
+        .{ .seed = 1323, .a = 3, .b = 6, .track = 1294 },
+    };
+    const balance = 3000;
+    for (cases) |case| {
+        var forward: World = undefined;
+        forward.init(case.seed);
+        var reverse: World = undefined;
+        reverse.init(case.seed);
+        try std.testing.expectEqual(case.track, forward.trackCost(case.a, case.b));
+        try std.testing.expectEqual(case.track, forward.trackCost(case.b, case.a));
+        forward.balance = balance;
+        reverse.balance = balance;
+        try std.testing.expect(forward.connect(case.a, case.b));
+        try std.testing.expect(reverse.connect(case.b, case.a));
+        try std.testing.expectEqual(balance - case.track - train_price, forward.balance);
+        try std.testing.expectEqual(forward.balance, reverse.balance);
+    }
+
+    // Exact positions whose lengths sit just below, on, and just above a whole unit.
+    var w: World = undefined;
+    fixedWorld(&w);
+    const start: Vec2 = .{ 155, 320 };
+    const Leg = struct { offset: Vec2, track: u64 };
+    const legs = [_]Leg{
+        // 100 straight and 408 diagonal: 676.9991.
+        .{ .offset = .{ 508, 408 }, .track = 677 },
+        // 31 straight and 169 diagonal: 270.0016.
+        .{ .offset = .{ -169, 200 }, .track = 271 },
+        .{ .offset = .{ 300, 0 }, .track = 300 },
+        .{ .offset = .{ 0, -300.03125 }, .track = 301 },
+    };
+    for (legs) |leg| {
+        w.stations[0].pos = start;
+        w.stations[1].pos = start + leg.offset;
+        try std.testing.expectEqual(leg.track, w.trackCost(0, 1));
+        try std.testing.expectEqual(leg.track, w.trackCost(1, 0));
+    }
+}
+
 test "towns wait for service and the line can reach them all" {
     var w: World = undefined;
     w.init(7);

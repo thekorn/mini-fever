@@ -1,4 +1,7 @@
 //! Replace one terminal without rebuilding the rest of the service.
+const std = @import("std");
+const assert = std.debug.assert;
+const Economy = @import("Economy.zig");
 const sim = @import("sim.zig");
 const network = @import("network.zig");
 
@@ -28,9 +31,47 @@ pub fn move(w: *sim.World, s: *sim.Service, from: usize, to: usize) bool {
     line.stops[end] = to;
     line.rebuild(w.stationSlice());
 
-    for (s.trains[0..s.train_count]) |*t| relocate(t, &old, line, end);
+    // Both services count incoming workers and ore when reserving space at workplaces.
+    // Release reservations for loads the edited line can no longer deliver.
+    const deliverable = acceptedLoads(w, line.stopSlice());
+    for (s.trains[0..s.train_count]) |*t| {
+        relocate(t, &old, line, end);
+        t.wagon.setIntersection(deliverable);
+        if (t.holding_for) |load| {
+            // A hold needs the same supplier and a destination before the next turnaround.
+            if (t.stop == end or !acceptedLoads(w, stopsAhead(line, t)).contains(load)) {
+                t.holding_for = null;
+            }
+        }
+    }
     w.dropStrandedTransfers();
+    for (s.trainSlice()) |*t| {
+        assert(t.wagon.subsetOf(deliverable));
+        if (t.holding_for) |load| {
+            assert(t.stop != end);
+            assert(acceptedLoads(w, stopsAhead(line, t)).contains(load));
+        }
+    }
     return true;
+}
+
+fn acceptedLoads(w: *const sim.World, stops: []const usize) Economy.Wagon {
+    var loads: Economy.Wagon = .empty;
+    for (stops) |station| {
+        const shape = w.stations[station].shape;
+        for (std.enums.values(Economy.Load)) |load| {
+            if (shape.accepts(load)) loads.insert(load);
+        }
+    }
+    return loads;
+}
+
+/// Stops a stopped train calls at before it next turns around.
+fn stopsAhead(line: *const sim.Line, t: *const sim.Train) []const usize {
+    assert(!t.moving);
+    assert(t.stop < line.len);
+    if (t.dir > 0) return line.stopSlice()[t.stop + 1 ..];
+    return line.stopSlice()[0..t.stop];
 }
 
 fn relocate(t: *sim.Train, old: *const sim.Line, line: *const sim.Line, end: usize) void {

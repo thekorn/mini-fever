@@ -75,6 +75,39 @@ test "a quiet train waits at the platform and restarts when its minute is paid" 
     try std.testing.expect(train.moving);
 }
 
+test "a train parked at a terminal stays parked when the line extends past it" {
+    // Seed 3 parks the train at 4 with 62 left. Extending 4 to 13 makes 4 an intermediate
+    // stop, which used to let the train leave without paying its overdue minute.
+    var w: sim.World = undefined;
+    w.init(3);
+    try std.testing.expect(w.connect(3, 4));
+    for (0..20 * 60 * 60) |_| w.update(1.0 / 60.0);
+    const train = &w.trainSlice()[0];
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expectEqual(1, train.stop);
+    try std.testing.expectEqual(62, w.balance);
+
+    w.addBudget();
+    try std.testing.expect(w.connect(4, 13));
+    try std.testing.expectEqual(1, train.stop);
+    try std.testing.expectEqual(37, w.balance);
+    const owed_seconds = train.cost.seconds;
+    try std.testing.expect(owed_seconds >= 60);
+    for (0..60) |_| w.update(1.0 / 60.0);
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expect(!train.moving);
+    try std.testing.expectEqual(37, w.balance);
+    try std.testing.expectEqual(owed_seconds, train.cost.seconds);
+
+    // Paying the overdue minute releases it on the way it turned when it arrived.
+    w.balance += operating.per_minute - 37;
+    for (0..60) |_| w.update(1.0 / 60.0);
+    try std.testing.expectEqual(0, w.balance);
+    try std.testing.expect(!train.cost.parked());
+    try std.testing.expect(train.moving);
+    try std.testing.expectEqual(0, train.stop);
+}
+
 test "the README opening buys a full fleet without parking for ten minutes" {
     for (1..31) |seed| {
         var w: sim.World = undefined;
