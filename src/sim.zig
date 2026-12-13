@@ -522,12 +522,18 @@ pub const World = struct {
         return w.stations[0..w.station_count];
     }
 
-    /// Index of the station within `radius` of `p`, if any.
+    /// Pick the closest station when finger targets overlap at low zoom.
     pub fn stationAt(w: *World, p: Vec2, radius: f32) ?usize {
+        var closest: ?usize = null;
+        var best = radius;
         for (w.stationSlice(), 0..) |s, i| {
-            if (length(s.pos - p) <= radius) return i;
+            const distance = length(s.pos - p);
+            if (distance <= best) {
+                closest = i;
+                best = distance;
+            }
         }
-        return null;
+        return closest;
     }
 
     /// Whether dragging between `a` and `b` builds track on the selected service: it opens

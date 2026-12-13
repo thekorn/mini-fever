@@ -1153,7 +1153,7 @@ pub const Scene = struct {
         s.drawLineBadge(w, middle);
         s.drawTrainSlots(&w.services[w.selected], line_colors[w.selected], middle);
         s.drawLineStatus(w, ui, middle);
-        s.drawControls(middle);
+        s.drawControls(middle, ui.touch_hints);
     }
 
     /// The selected line's tag and name, dimmed until it has track.
@@ -1202,9 +1202,14 @@ pub const Scene = struct {
         }
     }
 
-    fn drawControls(s: *Scene, middle: f32) void {
+    fn drawControls(s: *Scene, middle: f32, touch: bool) void {
         const right = board_size[0] - 28;
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
+        if (touch) {
+            s.text("Drag empty land to pan * Tap Pan to drag anywhere", right, middle - 10, hint);
+            s.text("Tap Move end then drag an end to replace it", right, middle + 3, hint);
+            return;
+        }
         var buffer: [message_len_max]u8 = undefined;
         const controls = print(
             &buffer,

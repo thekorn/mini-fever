@@ -1,6 +1,7 @@
 const canvas = document.querySelector('canvas');
 const loading = document.querySelector('main');
-const start = document.querySelector('button');
+const byId = id => document.getElementById(id);
+const start = byId('start');
 const loadingStatus = loading.querySelector('[role=status]');
 const width = 1280, height = 720;
 
@@ -59,33 +60,39 @@ async function startMusic(game) {
     if (!window.AudioContext) return;
     const audio = new AudioContext();
     try {
-        // Browsers that block autoplay leave the context suspended until a gesture.
-        if (audio.state === 'suspended') {
-            const gestures = new AbortController();
-            const resume = () => audio.resume().catch(error => console.warn('Music blocked:', error));
-            for (const event of ['pointerup', 'keydown', 'click']) {
-                window.addEventListener(event, resume, { capture: true, signal: gestures.signal });
-            }
-            audio.onstatechange = () => {
-                if (audio.state === 'suspended') return;
-                gestures.abort();
-                audio.onstatechange = null;
-            };
-        }
         const frames = game.musicFrames();
         const buffer = audio.createBuffer(2, frames, game.musicRate());
         const samples = new Float32Array(game.memory.buffer, game.composeMusic(), frames * 2);
         const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
-        const gain = game.musicGain();
         for (let i = 0; i < frames; i++) {
-            left[i] = samples[2 * i] * gain;
-            right[i] = samples[2 * i + 1] * gain;
+            left[i] = samples[2 * i];
+            right[i] = samples[2 * i + 1];
         }
         const source = audio.createBufferSource();
         source.buffer = buffer;
         source.loop = true;
-        source.connect(audio.destination);
+        const volume = audio.createGain();
+        volume.gain.value = game.musicGain();
+        source.connect(volume).connect(audio.destination);
         source.start();
+
+        const music = byId('music');
+        music.hidden = false;
+        function resume() {
+            if (volume.gain.value && audio.state !== 'running') {
+                audio.resume().catch(error => console.warn('Music blocked:', error));
+            }
+        }
+        // Don't unlock a suspended context just before the first tap mutes it.
+        for (const event of ['pointerup', 'keydown', 'click']) {
+            window.addEventListener(event, e => { if (e.target !== music) resume(); }, true);
+        }
+        music.onclick = () => {
+            const mute = volume.gain.value !== 0;
+            volume.gain.value = mute ? 0 : game.musicGain();
+            music.textContent = mute ? 'Unmute music' : 'Mute music';
+            resume();
+        };
     } catch (error) {
         await audio.close();
         throw error;
@@ -153,11 +160,68 @@ function showTitle(game, draw) {
 }
 
 function play(game, draw) {
-    function restart() {
-        game.start(crypto.getRandomValues(new Uint32Array(1))[0]);
+    const actions = document.querySelector('footer');
+    const question = byId('question');
+    byId('session').hidden = byId('map').hidden = actions.hidden = false;
+    byId('add').textContent = `Add train · ${game.trainPrice()}`;
+    let tool = null;
+    function refresh() {
+        byId('pause').textContent = game.paused() ? 'Resume' : 'Pause';
+        byId('timber').ariaPressed = game.selectedLine() === 0;
+        byId('tide').ariaPressed = game.selectedLine() === 1;
+        byId('pan').ariaPressed = tool === 'pan';
+        byId('move').ariaPressed = tool === 'move';
+        const count = game.trainCount();
+        byId('add').disabled = count < 0 || count === game.trainLimit();
+        byId('retire').disabled = count <= 0;
+        byId('move').disabled = byId('remove').disabled = count < 0;
     }
-    restart();
+    function restart() {
+        game.start(crypto.getRandomValues(new Uint32Array(1))[0], navigator.maxTouchPoints > 0);
+    }
+    function dismiss() {
+        actions.hidden = false;
+        question.hidden = true;
+    }
+    function run(action) {
+        game.cancel();
+        dismiss();
+        tool = null;
+        action();
+        refresh();
+    }
+    function ask(label, action) {
+        game.cancel();
+        actions.hidden = true;
+        question.hidden = false;
+        byId('confirm').textContent = label;
+        byId('confirm').onclick = () => run(action);
+    }
+    byId('cancel').onclick = dismiss;
+    byId('restart').onclick = () => ask('Restart game?', restart);
+    byId('remove').onclick = () => ask(`Remove T${game.selectedLine() + 1}?`, game.disconnect);
+    byId('retire').onclick = () => ask('Retire newest train?', game.retireTrain);
+    byId('add').onclick = () => run(game.addTrain);
+    byId('pause').onclick = () => run(game.pause);
+    byId('fit').onclick = () => run(game.fit);
+    for (const [line, id] of ['timber', 'tide'].entries()) {
+        byId(id).onclick = () => run(() => { if (game.selectedLine() !== line) game.nextLine(); });
+    }
+    for (const id of ['pan', 'move']) {
+        byId(id).onclick = () => {
+            const next = tool === id ? null : id;
+            run(() => { tool = next; });
+        };
+    }
+    for (const steps of [-3, 3]) {
+        byId(steps > 0 ? 'in' : 'out').onclick = () => run(() => {
+            game.move(width / 2, height / 2, 16);
+            game.zoom(steps);
+        });
+    }
+    run(restart);
     function resize() {
+        game.cancel();
         const scale = Math.min(2, canvas.clientWidth * devicePixelRatio / width);
         canvas.width = Math.round(width * scale);
         canvas.height = Math.round(height * scale);
@@ -168,19 +232,26 @@ function play(game, draw) {
     function move(event) {
         const box = canvas.getBoundingClientRect();
         game.move((event.clientX - box.left) * width / box.width,
-                  (event.clientY - box.top) * height / box.height);
+                  (event.clientY - box.top) * height / box.height,
+                  event.pointerType === 'touch' ? 24 * width / box.width : 16);
     }
     canvas.onpointerdown = event => {
         if (!event.isPrimary) return;
+        dismiss();
         canvas.setPointerCapture(event.pointerId);
         move(event);
-        game.press(event.button, event.shiftKey);
+        const pan = tool === 'pan' && event.button === 0;
+        game.press(pan ? 1 : event.button, event.shiftKey || tool === 'move');
+        if (event.button === 2) tool = null;
+        refresh();
     };
     canvas.onpointermove = event => { if (event.isPrimary) move(event); };
     canvas.onpointerup = event => {
         if (!event.isPrimary) return;
         move(event);
         game.release();
+        if (tool === 'move') tool = null;
+        refresh();
     };
     canvas.onlostpointercapture = game.cancel;
     window.onblur = game.cancel;
@@ -196,7 +267,12 @@ function play(game, draw) {
     window.onkeydown = event => {
         if (event.ctrlKey || event.metaKey || event.altKey || !controls[event.code]) return;
         event.preventDefault();
-        if (!event.repeat) controls[event.code](event);
+        if (!event.repeat) {
+            dismiss();
+            tool = null;
+            controls[event.code](event);
+            refresh();
+        }
     };
 
     let last = performance.now(), score = -1;

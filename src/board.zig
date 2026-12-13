@@ -80,6 +80,7 @@ pub const Ui = struct {
     drag_from: ?usize,
     paused: bool,
     rejected_cost: ?u64,
+    touch_hints: bool = false,
     /// The drag moves the end of the line it started on instead of extending it.
     move_end: bool = false,
 };

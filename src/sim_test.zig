@@ -671,6 +671,8 @@ test "station selection includes the radius but excludes points just outside" {
     const p = w.stations[1].pos + Vec2{ -3, 4 };
     try std.testing.expectEqual(@as(?usize, 1), w.stationAt(p, 5));
     try std.testing.expectEqual(null, w.stationAt(p, 4.99));
+    w.stations[0].pos = p + Vec2{ 6, 0 };
+    try std.testing.expectEqual(@as(?usize, 1), w.stationAt(p, 10));
 }
 
 test "line selection measures distance to the diagonal and stops at the endpoints" {

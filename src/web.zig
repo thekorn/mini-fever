@@ -51,6 +51,7 @@ var overlay: scene.Ui = .{
 };
 /// The pointer in board coordinates, off the board until the first move.
 var pointer: sim.Vec2 = .{ -1, -1 };
+var pointer_radius: f32 = 16;
 var panning = false;
 var notice_left_s: f32 = 0;
 
@@ -85,8 +86,9 @@ export fn titleFrame(time: f32, x: f32, y: f32, press_edge: bool, release_edge: 
 }
 
 /// Starts the first game and every restart. Like the native R, a restart keeps the pause.
-export fn start(seed: u32) void {
+export fn start(seed: u32, touch: bool) void {
     world.init(seed);
+    overlay.touch_hints = touch;
     fixed_step = .{};
     camera = .{};
     cancel();
@@ -96,16 +98,17 @@ export fn start(seed: u32) void {
 /// Finds the board point and station under the pointer after a camera change.
 fn pick() void {
     overlay.cursor = camera.unproject(pointer);
-    const pick_radius = @max(board.pick_radius, 16 / camera.zoom);
+    const pick_radius = @max(board.pick_radius, pointer_radius / camera.zoom);
     overlay.hover = if (scene.overMap(pointer))
         world.stationAt(overlay.cursor, pick_radius)
     else
         null;
 }
 
-export fn move(x: f32, y: f32) void {
+export fn move(x: f32, y: f32, radius: f32) void {
     const previous = pointer;
     pointer = .{ x, y };
+    pointer_radius = radius;
     if (panning) camera.update(0, pointer, 0, pointer - previous);
     pick();
 }
@@ -195,6 +198,28 @@ export fn retireTrain() void {
 
 export fn nextLine() void {
     if (overlay.drag_from == null) world.selected = 1 - world.selected;
+}
+
+export fn selectedLine() usize {
+    return world.selected;
+}
+
+/// A line without track is different from one with all its trains retired.
+export fn trainCount() i32 {
+    const service = &world.services[world.selected];
+    return if (service.line == null) -1 else @intCast(service.train_count);
+}
+
+export fn trainLimit() usize {
+    return sim.max_trains;
+}
+
+export fn trainPrice() u32 {
+    return sim.train_price;
+}
+
+export fn paused() bool {
+    return overlay.paused;
 }
 
 export fn delivered() u32 {
