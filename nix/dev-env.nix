@@ -21,6 +21,25 @@ let
       zig build-obj src/runtime/sancov.zig -lc -OReleaseSafe -femit-bin=$out/lib/zig-cov-rt.o
     '';
   };
+
+  # nixpkgs builds MoltenVK against its own, newer SPIRV-Cross, whose extra
+  # CompilerMSL options make MoltenVK log "[MVK-BUILD-ERROR] Cereal
+  # serialization ...". Build it against the revision it pins instead:
+  # ExternalRevisions/SPIRV-Cross_repo_revision in the MoltenVK release.
+  # Update both together when nixpkgs moves MoltenVK past 1.4.2.
+  moltenvk =
+    assert pkgs.moltenvk.version == "1.4.2";
+    pkgs.moltenvk.override {
+      spirv-cross = pkgs.spirv-cross.overrideAttrs {
+        version = "0-unstable-moltenvk-1.4.2";
+        src = pkgs.fetchFromGitHub {
+          owner = "KhronosGroup";
+          repo = "SPIRV-Cross";
+          rev = "6c09849fe88c48eaed08413aa022aaa136a3a057";
+          hash = "sha256-HjAVP+yMeybM8VQQO3aKmuxpvjA03EGjKUPWVQKoRuc=";
+        };
+      };
+    };
 in
 {
   packages =
@@ -57,7 +76,7 @@ in
     VK_ADD_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
   }
   // lib.optionalAttrs darwin {
-    VK_ICD_FILENAMES = "${pkgs.moltenvk}/share/vulkan/icd.d/MoltenVK_icd.json";
+    VK_ICD_FILENAMES = "${moltenvk}/share/vulkan/icd.d/MoltenVK_icd.json";
   };
 
   # Print to stderr: `nix develop --command zls` runs this hook too, and
