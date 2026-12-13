@@ -101,11 +101,11 @@ test "generated regions keep dry distinct stops and affordable passenger and fre
         try std.testing.expectEqual(1, counts.get(.factory));
         var passenger = w;
         try std.testing.expect(passenger.connect(0, 1));
-        try std.testing.expectEqual(1, passenger.train_count);
+        try std.testing.expectEqual(1, passenger.services[0].train_count);
         try std.testing.expect(w.connect(0, 3));
         try std.testing.expect(w.connect(3, 4));
         try std.testing.expect(w.connect(4, 1));
-        try std.testing.expectEqual(1, w.train_count);
+        try std.testing.expectEqual(1, w.services[0].train_count);
         try std.testing.expect(w.balance >= 300);
     }
     // These layouts should recur in ordinary play, not just on a single lucky seed.
@@ -124,17 +124,17 @@ test "budget charges the bent leg and first train together, then only new track"
     try std.testing.expect(!w.connect(0, 1));
     try std.testing.expectEqual(opening - 1, w.balance);
     try std.testing.expectEqual(0, w.stations[1].transactions[0].amount);
-    try std.testing.expect(w.line == null and w.train_count == 0);
+    try std.testing.expect(w.services[0].line == null and w.services[0].train_count == 0);
     w.balance += 1;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expectEqual(0, w.balance);
     try std.testing.expectEqual(-opening, w.stations[1].transactions[0].amount);
 
-    const before = w.trains[0];
+    const before = w.services[0].trains[0];
     w.balance = 260;
     try std.testing.expect(!w.connect(3, 0));
-    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, w.line.?.stopSlice());
-    try std.testing.expectEqual(before, w.trains[0]);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, w.services[0].line.?.stopSlice());
+    try std.testing.expectEqual(before, w.services[0].trains[0]);
     try std.testing.expectEqual(260, w.balance);
     w.balance += 1;
     try std.testing.expect(w.connect(3, 0));
@@ -143,12 +143,12 @@ test "budget charges the bent leg and first train together, then only new track"
 
     w.balance = train_price - 1;
     try std.testing.expect(!w.addTrain());
-    try std.testing.expectEqual(1, w.train_count);
+    try std.testing.expectEqual(1, w.services[0].train_count);
     try std.testing.expectEqual(train_price - 1, w.balance);
     w.balance += 1;
     try std.testing.expect(w.addTrain());
     try std.testing.expectEqual(0, w.balance);
-    const platform = w.line.?.stops[w.trains[1].stop];
+    const platform = w.services[0].line.?.stops[w.services[0].trains[1].stop];
     try std.testing.expectEqual(-train_price, w.stations[platform].transactions[0].amount);
 }
 
@@ -176,17 +176,17 @@ test "workers, ore and goods share a line with a full passenger train" {
     const remaining = starting_budget - train_price - 261 - 383 - 521;
     run(&w, 3);
     try std.testing.expectEqual(remaining, w.balance);
-    try std.testing.expect(w.trains[0].wagon.contains(.miner));
-    try std.testing.expect(w.trains[0].wagon.contains(.maker));
-    try std.testing.expectEqual(train_capacity, w.trains[0].riders.len);
+    try std.testing.expect(w.services[0].trains[0].wagon.contains(.miner));
+    try std.testing.expect(w.services[0].trains[0].wagon.contains(.maker));
+    try std.testing.expectEqual(train_capacity, w.services[0].trains[0].riders.len);
     run(&w, 11);
     try std.testing.expect(w.industry.factory_time > 0);
     try std.testing.expectEqual(remaining + 2 * fare, w.balance);
     try std.testing.expectEqual(fare, w.stations[3].transactions[0].amount);
     try std.testing.expectEqual(fare, w.stations[4].transactions[0].amount);
     try std.testing.expectEqual(0, w.industry.made);
-    try std.testing.expectEqual(2, w.trains[0].stop);
-    try std.testing.expect(!w.trains[0].moving);
+    try std.testing.expectEqual(2, w.services[0].trains[0].stop);
+    try std.testing.expect(!w.services[0].trains[0].moving);
     run(&w, 12);
     try std.testing.expectEqual(1, w.stations[1].goods_received);
     try std.testing.expectEqual(goods_price, w.stations[1].transactions[0].amount);
@@ -241,13 +241,13 @@ test "the train carries everyone both ways, over several trips when it is full" 
     // One trip carries at most a train's capacity.
     run(&w, 6);
     try std.testing.expectEqual(2, w.stations[0].waiting.len);
-    try std.testing.expectEqual(6, w.trains[0].riders.len);
+    try std.testing.expectEqual(6, w.services[0].trains[0].riders.len);
 
     run(&w, 60);
     try std.testing.expectEqual(10, w.delivered);
     try std.testing.expectEqual(0, w.stations[0].waiting.len);
     try std.testing.expectEqual(0, w.stations[1].waiting.len);
-    try std.testing.expectEqual(0, w.trains[0].riders.len);
+    try std.testing.expectEqual(0, w.services[0].trains[0].riders.len);
 }
 
 test "only one line, between two different stations" {
@@ -264,7 +264,7 @@ test "riders want only towns the line reaches, and a full station turns them awa
     var w = World.init(7);
     try std.testing.expect(w.connect(0, 1));
     // Nobody collects them.
-    w.train_count = 0;
+    w.services[0].train_count = 0;
     run(&w, 120);
     try std.testing.expect(w.stations[0].waiting.full());
     try std.testing.expect(w.missed > 0);
@@ -276,7 +276,7 @@ test "a rider whose town left the line gives up their place to a new one" {
     var w = fixedWorld();
     for (0..sim.station_capacity) |_| w.stations[0].waiting.push(.triangle);
     try std.testing.expect(w.connect(0, 1));
-    w.train_count = 0;
+    w.services[0].train_count = 0;
     run(&w, 10);
     const board = w.stations[0].waiting.slice();
     const arrived = std.mem.countScalar(Shape, board, .square);
@@ -297,7 +297,7 @@ test "the line grows only from an end, to a station not yet on it" {
     try std.testing.expect(!w.connect(1, 0));
     // Dragging from the new station onto an end works as well as from the end.
     try std.testing.expect(w.connect(2, 1));
-    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.line.?.stopSlice());
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.services[0].line.?.stopSlice());
     try std.testing.expect(!w.canConnect(1, 2));
 
     // Growing at the front renumbers the stops but leaves the train where it was.
@@ -306,7 +306,7 @@ test "the line grows only from an end, to a station not yet on it" {
     run(&w, 3);
     const before = w.trainPose(0).?.pos;
     try std.testing.expect(w.connect(0, 1));
-    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.line.?.stopSlice());
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.services[0].line.?.stopSlice());
     try std.testing.expect(samePoint(before, w.trainPose(0).?.pos));
     try std.testing.expect(!w.canConnect(1, 0));
     try std.testing.expect(!w.canConnect(1, 2));
@@ -328,19 +328,19 @@ test "the train stops at a middle station and only takes passengers going its wa
     // it takes the circle passenger and leaves the triangle one for the train going the other way.
     try runUntil(&w, struct {
         fn done(v: *const World) bool {
-            return v.trains[1].moving and v.trains[1].stop == 0;
+            return v.services[0].trains[1].moving and v.services[0].trains[1].stop == 0;
         }
     }.done);
-    try std.testing.expectEqualSlices(Shape, &.{.circle}, w.trains[1].riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{.circle}, w.services[0].trains[1].riders.slice());
     try std.testing.expectEqualSlices(Shape, &.{.triangle}, w.stations[1].waiting.slice());
 
     // The first train drops the square passenger at Millbank and picks up the triangle one.
     try runUntil(&w, struct {
         fn done(v: *const World) bool {
-            return v.trains[0].moving and v.trains[0].stop == 2;
+            return v.services[0].trains[0].moving and v.services[0].trains[0].stop == 2;
         }
     }.done);
-    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.trains[0].riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.services[0].trains[0].riders.slice());
     try std.testing.expectEqual(0, w.stations[1].waiting.len);
 
     run(&w, 40);
@@ -359,20 +359,20 @@ test "the player adds trains up to the limit, each starting in the biggest gap" 
 
     // The first train waits at Pine End, so the second one starts at Highmoor facing back.
     try std.testing.expect(w.addTrain());
-    try std.testing.expectEqual(-1, w.trains[1].dir);
+    try std.testing.expectEqual(-1, w.services[0].trains[1].dir);
     try std.testing.expect(length(w.trainPose(1).?.pos - w.stations[2].pos) <= platform_gap + 0.01);
     // With both ends taken, the third waits at Millbank heading out: it is 295 units around
     // the round trip from the nearest train, while Millbank heading back is only 87 behind
     // the Highmoor train.
     try std.testing.expect(w.addTrain());
-    try std.testing.expectEqual(1, w.trains[2].stop);
-    try std.testing.expectEqual(1, w.trains[2].dir);
+    try std.testing.expectEqual(1, w.services[0].trains[2].stop);
+    try std.testing.expectEqual(1, w.services[0].trains[2].dir);
     try std.testing.expect(!w.addTrain());
     try std.testing.expectEqual(max_trains, w.trainSlice().len);
 
     // Removing the line loses the riders of every train; a new line starts with one train.
-    w.trains[0].riders.push(.square);
-    w.trains[1].riders.push(.circle);
+    w.services[0].trains[0].riders.push(.square);
+    w.services[0].trains[1].riders.push(.circle);
     w.disconnect();
     try std.testing.expectEqual(2, w.missed);
     try std.testing.expectEqual(null, w.trainPose(0));
@@ -387,10 +387,10 @@ test "trains that start together spread out around the line" {
     try std.testing.expect(w.connect(1, 2));
     try std.testing.expect(w.addTrain());
     try std.testing.expect(w.addTrain());
-    w.trains[1] = w.trains[0];
-    w.trains[2] = w.trains[0];
+    w.services[0].trains[1] = w.services[0].trains[0];
+    w.services[0].trains[2] = w.services[0].trains[0];
     run(&w, 300);
-    const line = &w.line.?;
+    const line = &w.services[0].line.?;
     const round_trip = 2 * line.route.totalLength();
     // Evenly spaced trains are a third of a round trip apart; none may be close behind another.
     for (w.trainSlice(), 0..) |*a, i| for (w.trainSlice(), 0..) |*b, j| {
@@ -429,9 +429,9 @@ test "boarding takes the oldest matching passenger and preserves the remaining q
     for ([_]Shape{ .triangle, .square, .triangle, .square }) |dest| queue.push(dest);
     try std.testing.expect(w.connect(0, 1));
     w.update(board_interval / 2.0);
-    try std.testing.expectEqual(0, w.trains[0].riders.len);
+    try std.testing.expectEqual(0, w.services[0].trains[0].riders.len);
     w.update(board_interval / 2.0);
-    try std.testing.expectEqualSlices(Shape, &.{.square}, w.trains[0].riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{.square}, w.services[0].trains[0].riders.slice());
     try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle, .square }, queue.slice());
 }
 
@@ -450,7 +450,7 @@ test "removing a reverse line counts only riders once and leaves the queue for t
     try std.testing.expectEqual(1, w.stations[1].waiting.len);
 
     try std.testing.expect(w.connect(0, 1));
-    try std.testing.expectEqual(0, w.trains[0].riders.len);
+    try std.testing.expectEqual(0, w.services[0].trains[0].riders.len);
     run(&w, 30);
     try std.testing.expectEqual(1, w.delivered);
     try std.testing.expectEqual(1, w.missed);

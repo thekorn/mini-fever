@@ -21,14 +21,20 @@ pub const State = struct {
     pub fn capture(world: *World, paused: bool, playing: bool, music: Music) State {
         var waiting: usize = 0;
         for (world.stationSlice()) |station| waiting += station.waiting.len;
+        var stops: usize = 0;
+        var trains: usize = 0;
+        for (&world.services) |*service| {
+            if (service.line) |*line| stops += line.len;
+            trains += service.train_count;
+        }
         return .{
             .playing = playing,
             .paused = paused,
             .volume = music.volume,
             .muted = music.muted,
             .balance = world.balance,
-            .stops = if (world.line) |*line| line.stopSlice().len else 0,
-            .trains = world.train_count,
+            .stops = stops,
+            .trains = trains,
             .waiting = waiting,
             .delivered = world.delivered,
             .missed = world.missed,

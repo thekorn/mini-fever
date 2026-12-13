@@ -1,6 +1,9 @@
 test {
     _ = @import("debug_server_test.zig");
     _ = @import("economy_test.zig");
+    _ = @import("endpoint_test.zig");
+    _ = @import("freight_test.zig");
+    _ = @import("light_test.zig");
     _ = @import("player_test.zig");
     _ = @import("scene_test.zig");
     _ = @import("scripted_test.zig");

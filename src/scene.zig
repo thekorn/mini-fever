@@ -65,7 +65,7 @@ fn stationName(i: usize) []const u8 {
 
 /// Whether a drag from station `i` can build track somewhere.
 fn canStartAt(w: *const sim.World, i: usize) bool {
-    const line = w.line orelse return true;
+    const line = w.services[w.selected].line orelse return true;
     return !line.has(i) or line.isEnd(i);
 }
 
@@ -232,7 +232,7 @@ pub const Scene = struct {
         s.camera = camera;
         s.drawLandscape(w);
 
-        if (w.line) |line| {
+        if (w.services[w.selected].line) |line| {
             // The route glows: wide faint coral, a navy casing, then the bright core.
             const route = line.route.slice();
             s.polyline(route, 46, fade(coral, 0.05));
@@ -256,7 +256,7 @@ pub const Scene = struct {
             if (@reduce(.Or, @abs(camera.project(st.pos) - map_center) > map_size * splat(0.5) + margin)) continue;
             s.drawStation(w, st, i, ui);
         }
-        for (0..w.train_count) |k| s.drawTrain(w, k);
+        for (0..w.services[w.selected].train_count) |k| s.drawTrain(w, k);
         s.camera = .{};
         // Keep amounts legible at every zoom, clear of queues and workplace boards.
         for (w.stations[0..w.station_count]) |*st| {
@@ -397,7 +397,7 @@ pub const Scene = struct {
             s.camera.offset = camera.project(st.pos) - st.pos * splat(s.camera.zoom);
         }
         const r: f32 = station_size;
-        const on_line = if (w.line) |line| line.has(i) else false;
+        const on_line = if (w.services[w.selected].line) |line| line.has(i) else false;
         // Stations the line does not reach yet pulse outward to invite a drag.
         if (!on_line and ui.drag_from == null) {
             const phase = @mod(w.elapsed * 0.6 + @as(f32, @floatFromInt(i)) * 0.5, 1);
@@ -544,7 +544,7 @@ pub const Scene = struct {
 
     fn drawTrain(s: *Scene, w: *const sim.World, index: usize) void {
         const pose = w.trainPose(index) orelse return;
-        const t = w.trains[index];
+        const t = w.services[w.selected].trains[index];
         // A moving train faces where it goes; a stopped one the way it leaves next.
         const front = if (t.dir > 0) pose.dir else -pose.dir;
         const across = Vec2{ -front[1], front[0] };
@@ -617,15 +617,15 @@ pub const Scene = struct {
         s.box(.{ width / 2, height - bottom_bar / 2 }, .{ 1, 0 }, width / 2 + 40, bottom_bar / 2, panel);
         s.box(.{ width / 2, y }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
         const mid = y + bottom_bar / 2;
-        const built = w.line != null;
+        const built = w.services[w.selected].line != null;
         s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) coral else border);
         s.text("T1", 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
         s.text("Timber", 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
         // One small train per slot: filled for each train running, outlined for each free one.
         for (0..sim.max_trains) |k| {
             const p = Vec2{ 163 + @as(f32, @floatFromInt(k)) * 22, mid };
-            s.roundRect(p, .{ 1, 0 }, 9, 5.5, 2.5, if (k < w.train_count) white else border);
-            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.train_count) coral else panel);
+            s.roundRect(p, .{ 1, 0 }, 9, 5.5, 2.5, if (k < w.services[w.selected].train_count) white else border);
+            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.services[w.selected].train_count) coral else panel);
         }
 
         var status_color = if (built or ui.drag_from != null) white else muted;
@@ -646,15 +646,15 @@ pub const Scene = struct {
         } else if (ui.rejected_cost) |cost| blk: {
             status_color = amber;
             break :blk std.mem.print(&buf, "Not enough funds * Cost {d}", .{cost}) catch unreachable;
-        } else if (w.line) |line| blk: {
+        } else if (w.services[w.selected].line) |line| blk: {
             // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
             for (w.trainSlice(), 0..) |t, k| {
-                const verb = if (t.moving) "To" else if (w.train_count == 1) "Boarding at" else "At";
+                const verb = if (t.moving) "To" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
                 const sep = if (k > 0) " * " else "";
                 out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
             }
-            if (w.train_count == 1) out.writeAll(" aboard") catch {};
+            if (w.services[w.selected].train_count == 1) out.writeAll(" aboard") catch {};
             break :blk out.buffered();
         } else "Drag between two stations to open the line";
         s.text(status, 232, mid - 4.5, .{ .size = 9, .color = status_color, .tracking = 1.1 });

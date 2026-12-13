@@ -5,7 +5,7 @@ const economy = @import("economy.zig");
 const geography = @import("terrain.zig");
 
 pub const starting_budget = 2000;
-const track_rate = 1.0;
+pub const track_rate = 1.0;
 pub const train_price = 500;
 pub const fare = 25;
 pub const goods_price = 100;
@@ -52,6 +52,8 @@ pub const platform_gap = 52.0;
 pub const max_stations = 14;
 /// Most trains the player can run on one line.
 pub const max_trains = 3;
+/// Lines the player can open.
+pub const max_services = 2;
 /// Share of an even spacing a train waits for at the end of the line before leaving.
 pub const headway_share = 0.85;
 
@@ -197,7 +199,7 @@ pub const Line = struct {
         return station == l.stops[0] or station == l.stops[l.len - 1];
     }
 
-    fn rebuild(l: *Line, stations: []const Station) void {
+    pub fn rebuild(l: *Line, stations: []const Station) void {
         l.route = .{};
         l.route.add(stations[l.stops[0]].pos);
         l.stop_dist[0] = 0;
@@ -210,7 +212,7 @@ pub const Line = struct {
 
     /// Where a train arriving at stop `i` while moving in `dir` halts: short of the station,
     /// but never more than halfway back along the leg it came on.
-    fn platform(l: *const Line, i: usize, dir: i8) f32 {
+    pub fn platform(l: *const Line, i: usize, dir: i8) f32 {
         const prev = @as(isize, @intCast(i)) - dir;
         const leg = if (prev >= 0 and prev < l.len) @abs(l.stop_dist[i] - l.stop_dist[@intCast(prev)]) else 0;
         return l.stop_dist[i] - @as(f32, @floatFromInt(dir)) * @min(platform_gap, leg / 2);
@@ -235,14 +237,25 @@ pub const Train = struct {
     from: f32 = 0,
 };
 
+/// One line and the trains that run on it.
+pub const Service = struct {
+    line: ?Line = null,
+    trains: [max_trains]Train = undefined,
+    train_count: usize = 0,
+
+    pub fn trainSlice(s: *const Service) []const Train {
+        return s.trains[0..s.train_count];
+    }
+};
+
 pub const World = struct {
     seed: u64,
     terrain: geography.Terrain,
     stations: [max_stations]Station = undefined,
     station_count: usize = 0,
-    line: ?Line = null,
-    trains: [max_trains]Train = undefined,
-    train_count: usize = 0,
+    services: [max_services]Service = @splat(.{}),
+    /// The service the player's line and train controls act on.
+    selected: usize = 0,
     rng: std.Random.DefaultPrng,
     industry: economy.Economy = .{},
     balance: u64 = starting_budget,
@@ -316,11 +329,11 @@ pub const World = struct {
         return null;
     }
 
-    /// Whether dragging between `a` and `b` builds track: either there is no line yet, or one
-    /// of them is an end of the line and the other is not on it.
+    /// Whether dragging between `a` and `b` builds track on the selected service: either it
+    /// has no line yet, or one of them is an end of its line and the other is not on it.
     pub fn canConnect(w: *const World, a: usize, b: usize) bool {
         if (a == b) return false;
-        const line = w.line orelse return true;
+        const line = w.services[w.selected].line orelse return true;
         if (line.has(a) == line.has(b)) return false;
         return line.isEnd(if (line.has(a)) a else b);
     }
@@ -329,33 +342,38 @@ pub const World = struct {
         w.balance += 1000;
     }
 
-    pub fn connectionCost(w: *const World, a: usize, b: usize) u64 {
+    pub fn trackCost(w: *const World, a: usize, b: usize) u64 {
         const leg = Route.octilinear(w.stations[a].pos, w.stations[b].pos);
-        const track: u64 = @intFromFloat(@ceil(leg.totalLength() * track_rate));
-        return if (w.line == null) track + train_price else track;
+        return @intFromFloat(@ceil(leg.totalLength() * track_rate));
     }
 
-    /// Builds a line from `a` to `b` with a train at `a`, or extends the line from one of its
-    /// ends to a new station.
+    pub fn connectionCost(w: *const World, a: usize, b: usize) u64 {
+        const track = w.trackCost(a, b);
+        return if (w.services[w.selected].line == null) track + train_price else track;
+    }
+
+    /// Opens the selected service's line from `a` to `b` with a train at `a`, or extends
+    /// the line from one of its ends to a new station.
     pub fn connect(w: *World, a: usize, b: usize) bool {
         if (!w.canConnect(a, b)) return false;
         const cost = w.connectionCost(a, b);
         if (w.balance < cost) return false;
         const stations = w.stations[0..w.station_count];
-        if (w.line == null) {
+        const s = &w.services[w.selected];
+        if (s.line == null) {
             w.spend(b, cost);
             var line: Line = .{ .len = 2 };
             line.stops[0] = a;
             line.stops[1] = b;
             line.rebuild(stations);
-            w.line = line;
+            s.line = line;
             // As if it had arrived from the far end and turned around.
-            w.trains[0] = .{ .dist = line.platform(0, -1) };
-            w.train_count = 1;
+            s.trains[0] = .{ .dist = line.platform(0, -1) };
+            s.train_count = 1;
             return true;
         }
 
-        const line = &w.line.?;
+        const line = &s.line.?;
         const end = if (line.has(a)) a else b;
         const new = if (end == a) b else a;
         w.spend(new, cost);
@@ -371,7 +389,7 @@ pub const World = struct {
             line.rebuild(stations);
             // The route now starts further back, so each train's place along it moves too.
             const shift = line.route.totalLength() - old_len;
-            for (w.trains[0..w.train_count]) |*t| {
+            for (s.trains[0..s.train_count]) |*t| {
                 t.stop += 1;
                 t.dist += shift;
                 t.from += shift;
@@ -380,19 +398,21 @@ pub const World = struct {
         return true;
     }
 
-    /// Removes the line; passengers on board are lost.
+    /// Removes the selected service's line; passengers on board are lost.
     pub fn disconnect(w: *World) void {
-        if (w.line == null) return;
-        for (w.trains[0..w.train_count]) |t| w.missed += @intCast(t.riders.len);
-        w.train_count = 0;
-        w.line = null;
+        const s = &w.services[w.selected];
+        if (s.line == null) return;
+        for (s.trainSlice()) |t| w.missed += @intCast(t.riders.len);
+        s.train_count = 0;
+        s.line = null;
     }
 
-    /// Adds a train to the line, up to `max_trains`. It waits at whichever platform, in
-    /// whichever direction, is furthest around the round trip from the trains already running.
+    /// Adds a train to the selected line, up to `max_trains`. It waits at whichever platform,
+    /// in whichever direction, is furthest around the round trip from the trains already running.
     pub fn addTrain(w: *World) bool {
-        const line = &(w.line orelse return false);
-        if (w.train_count == max_trains or w.balance < train_price) return false;
+        const s = &w.services[w.selected];
+        const line = &(s.line orelse return false);
+        if (s.train_count == max_trains or w.balance < train_price) return false;
         const round_trip = 2 * line.route.totalLength();
         var best: Train = .{};
         var best_gap: f32 = -1;
@@ -404,7 +424,7 @@ pub const World = struct {
             const came = if (i == 0 or i == line.len - 1) -dir else dir;
             const c: Train = .{ .stop = i, .dir = dir, .dist = line.platform(i, came) };
             var gap = round_trip;
-            for (w.trainSlice()) |*t| {
+            for (s.trainSlice()) |*t| {
                 const d = @abs(cyclePosition(line, &c) - cyclePosition(line, t));
                 gap = @min(gap, @min(d, round_trip - d));
             }
@@ -414,19 +434,21 @@ pub const World = struct {
             }
         };
         w.spend(line.stops[best.stop], train_price);
-        w.trains[w.train_count] = best;
-        w.train_count += 1;
+        s.trains[s.train_count] = best;
+        s.train_count += 1;
         return true;
     }
 
+    /// Trains on the selected service.
     pub fn trainSlice(w: *const World) []const Train {
-        return w.trains[0..w.train_count];
+        return w.services[w.selected].trainSlice();
     }
 
     pub fn trainPose(w: *const World, i: usize) ?Route.Sample {
-        const line = w.line orelse return null;
-        if (i >= w.train_count) return null;
-        return line.route.sample(w.trains[i].dist);
+        const s = &w.services[w.selected];
+        const line = s.line orelse return null;
+        if (i >= s.train_count) return null;
+        return line.route.sample(s.trains[i].dist);
     }
 
     pub fn update(w: *World, dt: f32) void {
@@ -443,7 +465,10 @@ pub const World = struct {
                 s.spawn_timer += w.spawnDelay();
             }
         }
-        if (w.line) |*line| for (0..w.train_count) |i| w.updateTrain(line, i, dt);
+        for (&w.services) |*service| {
+            if (service.line == null) continue;
+            for (0..service.train_count) |i| w.updateTrain(service, i, dt);
+        }
     }
 
     /// Passengers arrive faster as the game goes on.
@@ -454,16 +479,20 @@ pub const World = struct {
 
     /// Whether a line stops at `station`.
     pub fn served(w: *const World, station: usize) bool {
-        const line = w.line orelse return false;
-        return line.has(station);
+        for (&w.services) |*service| {
+            if (service.line) |*line| if (line.has(station)) return true;
+        }
+        return false;
     }
 
     /// Town shapes a rider starting at `station` can reach by train.
     pub fn reach(w: *const World, station: usize) std.EnumSet(Shape) {
         var set: std.EnumSet(Shape) = .empty;
-        const line = w.line orelse return set;
-        if (!line.has(station)) return set;
-        for (line.stopSlice()) |i| if (w.stations[i].shape.city()) set.insert(w.stations[i].shape);
+        for (&w.services) |*service| {
+            const line = &(service.line orelse continue);
+            if (!line.has(station)) continue;
+            for (line.stopSlice()) |i| if (w.stations[i].shape.city()) set.insert(w.stations[i].shape);
+        }
         set.remove(w.stations[station].shape);
         return set;
     }
@@ -496,12 +525,13 @@ pub const World = struct {
 
     /// At either end of the line, a train waits until the train ahead of it on the round trip
     /// has a fair share of the trip's lead, so trains spread out instead of bunching.
-    fn holdsForHeadway(w: *const World, line: *const Line, own: usize) bool {
-        const t = &w.trains[own];
+    fn holdsForHeadway(s: *const Service, own: usize) bool {
+        const line = &s.line.?;
+        const t = &s.trains[own];
         if (t.stop != 0 and t.stop != line.len - 1) return false;
         const round_trip = 2 * line.route.totalLength();
-        const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(w.train_count));
-        for (w.trains[0..w.train_count], 0..) |*other, i| {
+        const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(s.train_count));
+        for (s.trainSlice(), 0..) |*other, i| {
             if (i == own) continue;
             const lead = @mod(cyclePosition(line, other) - cyclePosition(line, t), round_trip);
             // Two trains in exactly the same place: only the later one waits.
@@ -519,7 +549,7 @@ pub const World = struct {
         return set;
     }
 
-    fn spend(w: *World, station: usize, cost: u64) void {
+    pub fn spend(w: *World, station: usize, cost: u64) void {
         w.balance -= cost;
         w.record(&w.stations[station], -@as(i64, @intCast(cost)));
     }
@@ -571,7 +601,9 @@ pub const World = struct {
             // Wait for an active shift only if this train can take its output onward.
             if (load == .goods and w.industry.goods == 0 and w.industry.making()) return true;
             var incoming: usize = 0;
-            for (w.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
+            for (&w.services) |*service| {
+                for (service.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
+            }
             if (load == .ore and w.industry.ore == 0 and w.industry.miners > 0 and
                 w.industry.factory_ore + incoming < economy.capacity) return true;
             if (!w.industry.dispatch(load, incoming)) continue;
@@ -581,8 +613,9 @@ pub const World = struct {
         return false;
     }
 
-    fn updateTrain(w: *World, line: *const Line, own: usize, dt: f32) void {
-        const t = &w.trains[own];
+    fn updateTrain(w: *World, s: *Service, own: usize, dt: f32) void {
+        const line = &s.line.?;
+        const t = &s.trains[own];
         t.timer += dt;
         if (t.moving) {
             const target = line.platform(t.stop, t.dir);
@@ -622,7 +655,7 @@ pub const World = struct {
                 done = true;
             }
         }
-        if (done and t.timer >= min_dwell and !w.holdsForHeadway(line, own)) {
+        if (done and t.timer >= min_dwell and !holdsForHeadway(s, own)) {
             t.moving = true;
             t.from = t.dist;
             t.stop = @intCast(@as(isize, @intCast(t.stop)) + t.dir);

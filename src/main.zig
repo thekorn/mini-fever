@@ -132,12 +132,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         // Right-click the line, or press Backspace, to remove it.
         if (right == .pressed and over_map) {
-            if (world.line) |line| if (line.route.distanceTo(cursor) < 24) world.disconnect();
+            if (world.services[world.selected].line) |line| if (line.route.distanceTo(cursor) < 24) world.disconnect();
         }
         if (remove == .pressed) world.disconnect();
         if (pause == .pressed) paused = !paused;
         if (add_train == .pressed) {
-            if (!world.addTrain() and world.line != null and world.train_count < sim.max_trains) {
+            if (!world.addTrain() and world.services[world.selected].line != null and world.services[world.selected].train_count < sim.max_trains) {
                 rejected_cost = sim.train_price;
                 notice_until = now + 3;
             } else rejected_cost = null;
