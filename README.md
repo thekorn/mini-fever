@@ -56,7 +56,7 @@ zig build run
 
 The map has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Passengers wait on the small board above each city, drawn as the shape of the city they want to reach.
 
-Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. Each shift at the mine produces one ore. The factory uses one worker and one ore to make one crate of goods. Trains take crates to the next city. The boards show total production and remaining stock. When storage fills, production waits for a pickup.
+Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. A train heading toward the next destination waits for a shift already in progress if no stock is ready. When storage fills, production waits for a pickup.
 
 The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
 

@@ -364,6 +364,7 @@ pub const World = struct {
 
     pub fn update(w: *World, dt: f32) void {
         w.elapsed += dt;
+        w.industry.update(dt);
         for (0..w.station_count) |i| {
             const s = &w.stations[i];
             if (!s.shape.city()) continue;
@@ -453,8 +454,12 @@ pub const World = struct {
                 .goods => here.shape == .factory and city_ahead,
             };
             if (!ships or t.wagon.contains(load)) continue;
+            // Wait for an active shift only if this train can take its output onward.
+            if (load == .goods and w.industry.goods == 0 and w.industry.making()) return true;
             var incoming: usize = 0;
             for (w.trainSlice()) |other| incoming += @intFromBool(other.wagon.contains(load));
+            if (load == .ore and w.industry.ore == 0 and w.industry.miners > 0 and
+                w.industry.factory_ore + incoming < economy.capacity) return true;
             if (!w.industry.dispatch(load, incoming)) continue;
             t.wagon.insert(load);
             return true;
@@ -533,7 +538,12 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expect(w.trains[0].wagon.contains(.miner));
     try std.testing.expect(w.trains[0].wagon.contains(.maker));
     try std.testing.expectEqual(train_capacity, w.trains[0].riders.len);
-    run(&w, 17);
+    run(&w, 11);
+    try std.testing.expect(w.industry.factory_time > 0);
+    try std.testing.expectEqual(0, w.industry.made);
+    try std.testing.expectEqual(2, w.trains[0].stop);
+    try std.testing.expect(!w.trains[0].moving);
+    run(&w, 12);
     try std.testing.expectEqual(1, w.stations[1].goods_received);
     try std.testing.expectEqual(train_capacity, w.delivered);
     try std.testing.expectEqual(0, w.missed);

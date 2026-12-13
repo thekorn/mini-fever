@@ -424,20 +424,40 @@ pub const Scene = struct {
         var buf: [64]u8 = undefined;
         const x = st.pos[0];
         if (!st.shape.city()) {
-            const y = st.pos[1] - 89;
+            const y = st.pos[1] - 106;
             const mine = st.shape == .mine;
             const e = w.industry;
             const color = if (mine) amber else mint;
             const recipe = if (mine) "Worker > Ore" else "Worker + Ore > Goods";
             const half: f32 = if (mine) 112 else 180;
-            s.roundRect(.{ x, y + 14 }, .{ 1, 0 }, half + 1, 23, 7, border);
-            s.roundRect(.{ x, y + 14 }, .{ 1, 0 }, half, 22, 6, panel);
+            const active = if (mine) e.miners > 0 else e.making();
+            s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half + 1, 32, 7, if (active) color else border);
+            s.roundRect(.{ x, y + 23 }, .{ 1, 0 }, half, 31, 6, panel);
             s.text(recipe, x, y, .{ .size = 11, .color = color, .bold = true, .@"align" = .center });
             const stock = if (mine)
                 std.mem.print(&buf, "Mined {d}  /  Stock {d}/{d}", .{ e.mined, e.ore, economy.capacity }) catch unreachable
             else
                 std.mem.print(&buf, "Workers {d}  Ore {d}  Made {d}  Stock {d}/{d}", .{ e.workers, e.factory_ore, e.made, e.goods, economy.capacity }) catch unreachable;
             s.text(stock, x, y + 19, .{ .size = 9, .@"align" = .center });
+            if (active) {
+                const duration: f32 = if (mine) economy.mine_seconds else economy.factory_seconds;
+                const elapsed = if (mine) e.mining_time else e.factory_time;
+                const remaining = std.mem.print(&buf, "{d}s", .{@as(u8, @intFromFloat(@ceil(duration - elapsed)))}) catch unreachable;
+                const action = if (mine) "Mining" else "Making goods";
+                const style: TextStyle = .{ .size = 9, .bold = true, .color = color };
+                const left = x - half + 14;
+                const start = left + textWidth(action, style) + 12;
+                const width = x + half - 46 - start;
+                s.text(action, left, y + 36, style);
+                s.text(remaining, x + half - 34, y + 36, style);
+                s.box(.{ start + width / 2, y + 40 }, .{ 1, 0 }, width / 2, 3, border);
+                const progress = width * elapsed / duration;
+                s.box(.{ start + progress / 2, y + 40 }, .{ 1, 0 }, progress / 2, 3, color);
+            } else {
+                const full = if (mine) e.ore == economy.capacity else e.goods == economy.capacity;
+                const status = if (full) "Stock full" else if (mine or e.workers == 0) "Needs worker" else "Needs ore";
+                s.text(status, x, y + 36, .{ .size = 9, .color = muted, .@"align" = .center });
+            }
             return;
         }
         const city = std.mem.print(&buf, "Workers out  /  {d} goods in", .{st.goods_received}) catch unreachable;
