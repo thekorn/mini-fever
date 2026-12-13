@@ -49,6 +49,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe_mod.addCSourceFile(.{ .file = b.path("src/panel.cpp") });
+    exe_mod.addCSourceFile(.{ .file = b.path("src/title.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
     for ([_][]const u8{ "flat.vert", "flat.frag" }) |name| {

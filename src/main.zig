@@ -36,6 +36,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer if (server) |*s| s.deinit();
 
     var world = sim.World.init(c.glfwGetTimerValue());
+    var playing = false;
     var drawing: scene.Scene = .{ .vertices = &vertex_storage };
     var camera = scene.Camera{};
     var pan_from: ?sim.Vec2 = null;
@@ -50,10 +51,27 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
-        if (server) |*s| s.poll(&world, &paused, true);
+        if (server) |*s| s.poll(&world, &paused, playing);
         const now = c.glfwGetTime();
         const dt: f32 = @floatCast(@min(now - last, 0.1));
         last = now;
+
+        // Sample sticky controls on both screens so title input never becomes a map gesture.
+        const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
+        const right = buttons.update(1, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_RIGHT));
+        const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
+        const remove = keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE));
+        const pause = keys.update(1, c.glfwGetKey(window, c.GLFW_KEY_SPACE));
+        const restart = keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R));
+        const add_train = keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T));
+        const fit = keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0));
+        if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        if (!playing) {
+            scroll = 0;
+            playing = c.titleFrame();
+            try renderer.draw(&.{}, scene.board_size, scene.background);
+            continue;
+        }
 
         const board = boardInput(window);
         const pointer = board.pointer;
@@ -64,9 +82,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             if (now >= notice_until or world.balance >= cost) rejected_cost = null;
         }
         const over_map = !captured and scene.overMap(pointer);
-        const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
-        const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
-        if (keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0)) == .pressed) {
+        if (fit == .pressed) {
             camera.target = scene.fit_zoom;
             camera.anchor = scene.board_size * sim.splat(0.5);
         }
@@ -90,25 +106,24 @@ pub fn main(init: std.process.Init.Minimal) !void {
             drag_from = null;
         }
         // Right-click the line, or press Backspace, to remove it.
-        if (buttons.update(1, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_RIGHT)) == .pressed and over_map) {
+        if (right == .pressed and over_map) {
             if (world.line) |line| if (line.route.distanceTo(cursor) < 24) world.disconnect();
         }
-        if (keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE)) == .pressed) world.disconnect();
-        if (keys.update(1, c.glfwGetKey(window, c.GLFW_KEY_SPACE)) == .pressed) paused = !paused;
-        if (keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T)) == .pressed) {
+        if (remove == .pressed) world.disconnect();
+        if (pause == .pressed) paused = !paused;
+        if (add_train == .pressed) {
             if (!world.addTrain() and world.line != null and world.train_count < sim.max_trains) {
                 rejected_cost = sim.train_price;
                 notice_until = now + 3;
             } else rejected_cost = null;
         }
-        if (keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R)) == .pressed) {
+        if (restart == .pressed) {
             world = sim.World.init(c.glfwGetTimerValue());
             rejected_cost = null;
             drag_from = null;
             camera = .{};
             pan_from = null;
         }
-        if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
 
         if (!paused) world.update(dt);
 

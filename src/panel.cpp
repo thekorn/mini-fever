@@ -42,10 +42,23 @@ bool panelInit(GLFWwindow *window, VkInstance instance, VkPhysicalDevice physica
     return ImGui_ImplVulkan_Init(&info);
 }
 
-bool panelFrame(float headerBottom, bool *addBudget) {
+static void beginFrame() {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+}
+
+bool drawTitle();
+
+bool titleFrame() {
+    beginFrame();
+    bool start = drawTitle();
+    ImGui::Render();
+    return start;
+}
+
+bool panelFrame(float headerBottom, bool *addBudget) {
+    beginFrame();
     const auto &io = ImGui::GetIO();
     ImGui::SetNextWindowPos({io.DisplaySize.x - 14, headerBottom + 8}, ImGuiCond_Always, {1, 0});
     ImGui::SetNextWindowSize({244, 0});
