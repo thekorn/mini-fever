@@ -1,0 +1,56 @@
+//! Replace one terminal without rebuilding the rest of the service.
+const sim = @import("sim.zig");
+
+/// Station the replacement leg starts at, for both the preview and the price.
+pub fn anchor(s: *const sim.Service, from: usize) ?usize {
+    const line = &(s.line orelse return null);
+    if (from == line.stops[0]) return line.stops[1];
+    if (from == line.stops[line.len - 1]) return line.stops[line.len - 2];
+    return null;
+}
+
+pub fn cost(w: *const sim.World, s: *const sim.Service, from: usize, to: usize) ?u64 {
+    const neighbor = anchor(s, from) orelse return null;
+    if (to >= w.station_count or s.line.?.has(to)) return null;
+    return w.trackCost(neighbor, to);
+}
+
+pub fn move(w: *sim.World, s: *sim.Service, from: usize, to: usize) bool {
+    const price = cost(w, s, from, to) orelse return false;
+    if (price > w.balance) return false;
+
+    const line = &s.line.?;
+    const old = line.*;
+    const end: usize = if (from == line.stops[0]) 0 else line.len - 1;
+    w.spend(to, price);
+    line.stops[end] = to;
+    line.rebuild(w.stationSlice());
+
+    for (s.trains[0..s.train_count]) |*t| relocate(t, &old, line, end);
+    return true;
+}
+
+fn relocate(t: *sim.Train, old: *const sim.Line, line: *const sim.Line, end: usize) void {
+    // Only changing the first leg moves the origin of the retained track.
+    const shift = if (end == 0) line.stop_dist[1] - old.stop_dist[1] else 0;
+    if (!t.moving) {
+        t.dist = if (t.stop == end) line.platform(end, -t.dir) else t.dist + shift;
+        t.from = t.dist;
+        return;
+    }
+
+    const leaving = if (t.dir > 0) t.stop - 1 else t.stop + 1;
+    if (leaving != end and t.stop != end) {
+        t.from += shift;
+        t.dist += shift;
+        return;
+    }
+
+    // Keep the same fraction of the trip, including acceleration and braking.
+    const before = old.platform(t.stop, t.dir) - t.from;
+    const progress = (t.dist - t.from) / before;
+    t.from = if (leaving == end) line.platform(end, -t.dir) else t.from + shift;
+    const after = line.platform(t.stop, t.dir) - t.from;
+    t.dist = t.from + progress * after;
+    t.timer *= (@abs(after) / sim.train_speed + sim.ramp_time) / (@abs(before) / sim.train_speed + sim.ramp_time);
+}
