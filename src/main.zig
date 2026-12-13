@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (c.glfwVulkanSupported() != c.GLFW_TRUE) return error.VulkanNotSupported;
 
     c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
-    const window = c.glfwCreateWindow(1280, 720, "mini-fever", null, null) orelse return error.WindowCreationFailed;
+    const window = c.glfwCreateWindow(1280, 720, "mini fever", null, null) orelse return error.WindowCreationFailed;
     defer c.glfwDestroyWindow(window);
     // Report a press even when the button is released again before the next poll.
     c.glfwSetInputMode(window, c.GLFW_STICKY_MOUSE_BUTTONS, c.GLFW_TRUE);
@@ -136,7 +136,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (shown_score == null or !std.mem.eql(u32, &shown_score.?, &score)) {
             shown_score = score;
             var title: [128]u8 = undefined;
-            const text = std.mem.print(title[0 .. title.len - 1], "mini-fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
+            const text = std.mem.print(title[0 .. title.len - 1], "mini fever  |  delivered {d}  |  gave up {d}", .{ score[0], score[1] }) catch unreachable;
             title[text.len] = 0;
             c.glfwSetWindowTitle(window, &title);
         }

@@ -1,4 +1,4 @@
-//! Draws the world as a Rill Bay signal board: a quiet navy landscape, a luminous route,
+//! Draws the world like a signal board after dark: a quiet navy landscape, a luminous route,
 //! signage-style stations, and trains whose riders stay readable.
 const std = @import("std");
 const sim = @import("sim.zig");
@@ -651,7 +651,7 @@ pub const Scene = struct {
         s.polyline(&.{ mark + Vec2{ 2, 18 }, mark + Vec2{ 12, 18 }, mark + Vec2{ 24, 6 } }, 4, coral);
         s.disc(mark + Vec2{ 13, 12 }, 6.5, white);
         s.disc(mark + Vec2{ 13, 12 }, 3.5, panel);
-        s.text("Rill Bay", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
+        s.text("mini fever", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
         s.text("Budget", 310, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
         const balance = std.mem.print(&buf, "{d}", .{w.balance}) catch unreachable;
         s.text(balance, 310, 24, .{ .size = 19, .bold = true, .color = mint, .tracking = 1, .@"align" = .right });

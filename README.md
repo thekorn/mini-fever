@@ -1,4 +1,4 @@
-# mini-fever
+# mini fever
 
 ## Development setup
 
@@ -48,7 +48,7 @@ Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so th
 
 ## Playing
 
-mini-fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer. It is set in Rill Bay and drawn like a signal board after dark: a navy landscape, a glowing route, and signage-style stations.
+mini fever is a small transport game: an original take on Transport Fever's networks, drawn in Mini Metro's schematic style, on our own Zig engine with a Vulkan renderer. It is drawn like a signal board after dark: a navy landscape, a glowing route, and signage-style stations.
 
 ```sh
 zig build run
