@@ -1,7 +1,7 @@
 # Spell checking with codebook-lsp; `devenv test` runs it on all files.
 dictionaries = ["en_us"]
 use_global = false
-ignore_paths = ["devenv.lock"]
+ignore_paths = ["devenv.lock", "flake.lock"]
 # Hex literals such as the package fingerprint in build.zig.zon.
 ignore_patterns = ['0x[0-9a-fA-F]+']
 words = [
@@ -43,5 +43,6 @@ words = [
   "thekorn",
   "unorm",
   "vulkaninfo",
+  "zls",
   "zon",
 ]

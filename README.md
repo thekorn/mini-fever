@@ -24,6 +24,8 @@ zig build test
 
 With [direnv](https://direnv.net), run `direnv allow` once and the shell loads whenever you `cd` into the repo.
 
+Without devenv, `nix develop` opens the same shell from `flake.nix`. Both build it from `nix/dev-env.nix`, so add tools and environment variables there.
+
 ### Vulkan drivers
 
 On Linux the shell adds mesa's lavapipe software driver next to your system's GPU drivers, so Vulkan works even on machines without a GPU. On a headless box, run the game under a virtual display with `xvfb-run -a zig build run`. Run `vulkaninfo --summary` to see which devices the loader finds. On macOS the shell uses MoltenVK.
