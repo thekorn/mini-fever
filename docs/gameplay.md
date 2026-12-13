@@ -14,7 +14,7 @@ When you retire the last train on a line, riders stop planning trips over that t
 
 Try **Pine End → Ridge Mine → Bay Factory → Millbank**. Cities send workers to both workplaces. A miner takes three seconds to extract one ore. The factory needs one worker and one ore to make a crate of goods in five seconds. Watch the progress bars above the stops. When storage fills, production waits for a pickup.
 
-A train heading toward the next destination waits for a shift already in progress if no stock is ready. Press **F** to switch the line to ready only: its trains still drop off workers and ore and load stock that is ready, but never hold for a shift. Press F again to wait for freight. The footer shows the setting and where a train is holding.
+A train drops off workers and ore and loads stock that is ready. It never waits for a shift in progress: ore or a crate that isn't finished goes on a later train.
 
 The icons beside each train show its separate wagon: a person for each worker, an amber diamond for ore and a mint crate for goods. The wagon has one place for each workplace's worker and one each for ore and goods. All six passenger seats stay available.
 
@@ -28,7 +28,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 
 - Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
-- Press Tab to switch between T1 Timber, in coral, and T2 Tide, in blue. The footer names the selected line, which glows on the map. Dragging, T, F and Backspace act on it.
+- Press Tab to switch between T1 Timber, in coral, and T2 Tide, in blue. The footer names the selected line, which glows on the map. Dragging, T and Backspace act on it.
 - Open T2 by dragging between a station on T1 and a station off it. The two lines share exactly one station, marked with a second ring and both line labels. T2 costs its track plus its first train, like T1. Riders bound for a town shape that only the other line reaches get off at the shared station and wait there for that line's train. If its board is full they stay aboard and try again on the next visit.
 - Drag from a station at either end of the selected line to a station neither line reaches yet to extend it. Stations you can connect pulse.
 - Hold Shift and drag from a station at either end of the selected line to a station it doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims. Trains keep only the freight they can still deliver on the new route. With both lines open, a move must keep exactly one shared station.
@@ -36,7 +36,6 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Press Shift+T to retire the selected line's newest train. Its running cost stops and its riders give up. There is no refund. You can still extend or move the track after retiring the last train. Press T to restore service.
 - Right-click a line to remove it, or press Backspace to remove the selected one. Backspace also cancels any track you're dragging. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
-- Press F to switch the selected line between waiting for freight and ready only. The footer shows the current setting.
 - Space pauses or resumes, R starts a new game, and Esc quits. If you restart while paused, the new game stays paused.
 - Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.

@@ -14,7 +14,7 @@ The **host** keeps a `World` alive across frames. It also keeps the camera, curr
 
 The **game** decides what an action means and what the result looks like:
 
-- [World](../src/sim.zig) creates a region from a seed using [terrain generation](../src/Terrain.zig). It owns stations, passenger queues, services, trains and the balance. Each service groups its line, trains and [freight policy](../src/freight.zig). Each train carries its own [running cost](../src/operating.zig). The [industrial economy](../src/Economy.zig) tracks production at the mine and factory. [Town lights](../src/Light.zig) affect both passenger demand and the glow around stations.
+- [World](../src/sim.zig) creates a region from a seed using [terrain generation](../src/Terrain.zig). It owns stations, passenger queues, services, trains and the balance. Each service groups its line and trains. Each train carries its own [running cost](../src/operating.zig). The [industrial economy](../src/Economy.zig) tracks production at the mine and factory. [Town lights](../src/Light.zig) affect both passenger demand and the glow around stations.
 - [Scene.drawWorld](../src/scene.zig) reads a `*const World` and combines it with the camera and UI. It draws the landscape, route, stations and trains, then places overlays and [lettering](../src/font.zig). It can show a proposed track without adding it to a service.
 
 The **renderer** only needs the resulting geometry. [board.zig](../src/board.zig) defines the shared `Vertex`: three floats for position including depth, then four for color including alpha. A route, a train and a letter all reach the graphics API as triangles. Change the route's glow in the scene; change its price in the simulation. Neither change requires a new shader.

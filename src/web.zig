@@ -171,10 +171,6 @@ export fn nextLine() void {
     if (overlay.drag_from == null) world.selected = 1 - world.selected;
 }
 
-export fn toggleFreight() void {
-    world.services[world.selected].freight.toggle();
-}
-
 export fn delivered() u32 {
     return world.delivered;
 }

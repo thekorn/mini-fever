@@ -348,7 +348,7 @@ test "towns wait for service and the line can reach them all" {
     }
 }
 
-test "workers, ore and goods share a line with a full passenger train" {
+test "workers, ore and goods share a line, and no train holds for a shift in progress" {
     var w: World = undefined;
     quietWorld(&w);
     for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
@@ -356,63 +356,52 @@ test "workers, ore and goods share a line with a full passenger train" {
     try std.testing.expect(w.connect(3, 4));
     try std.testing.expect(w.connect(4, 1));
     const remaining = starting_budget - train_price - 261 - 383 - 521;
+    const train = &w.services[0].trains[0];
     run(&w, 3);
     try std.testing.expectEqual(remaining, w.balance);
-    try std.testing.expect(w.services[0].trains[0].wagon.contains(.miner));
-    try std.testing.expect(w.services[0].trains[0].wagon.contains(.maker));
-    try std.testing.expectEqual(train_capacity, w.services[0].trains[0].riders.len);
-    run(&w, 11);
-    try std.testing.expect(w.industry.factory_time > 0);
+    try std.testing.expect(train.wagon.contains(.miner));
+    try std.testing.expect(train.wagon.contains(.maker));
+    try std.testing.expectEqual(train_capacity, train.riders.len);
+    // The train leaves the factory for Millbank. Both workers got off on the way, and it
+    // waited for neither the miner's ore nor a crate.
+    try runUntil(&w, struct {
+        fn done(world: *const World) bool {
+            return world.services[0].trains[0].stop == 3;
+        }
+    }.done);
+    try std.testing.expect(train.moving);
     try std.testing.expectEqual(remaining + 2 * fare, w.balance);
     try std.testing.expectEqual(fare, w.stations[3].transactions[0].amount);
     try std.testing.expectEqual(fare, w.stations[4].transactions[0].amount);
+    try std.testing.expectEqual(0, train.wagon.count());
+    try std.testing.expectEqual(0, w.industry.factory_ore);
+    try std.testing.expectEqual(0, w.industry.factory_time);
     try std.testing.expectEqual(0, w.industry.made);
-    try std.testing.expectEqual(2, w.services[0].trains[0].stop);
-    try std.testing.expect(!w.services[0].trains[0].moving);
-    run(&w, 12);
-    try std.testing.expectEqual(1, w.stations[1].goods_received);
-    try std.testing.expectEqual(goods_price, w.stations[1].transactions[0].amount);
-    try std.testing.expectEqual(fare, w.stations[1].transactions[1].amount);
-    try std.testing.expectEqual(train_capacity, w.delivered);
-    try std.testing.expectEqual(remaining + (2 + train_capacity) * fare + goods_price, w.balance);
-    // Six riders and a crate worth four of them light Millbank. Workers light nothing.
-    try std.testing.expectEqual(train_capacity + 4, w.stations[1].light.points);
+    try runUntil(&w, struct {
+        fn done(world: *const World) bool {
+            return world.delivered == train_capacity;
+        }
+    }.done);
+    // The riders reach Millbank without a crate, and only they light it. The miner's ore
+    // still lies at the mine.
+    run(&w, 1);
+    try std.testing.expectEqual(1, w.industry.ore);
+    try std.testing.expectEqual(0, w.stations[1].goods_received);
+    try std.testing.expectEqual(train_capacity, w.stations[1].light.points);
     try std.testing.expectEqual(1, @import("Light.zig").totalLevels(w.stationSlice()));
+    // The ore rides to the factory on the next trip out from Pine End. Its crate is ready
+    // when the train comes back from Millbank, so Pine End is the town that receives it.
+    try runUntil(&w, struct {
+        fn done(world: *const World) bool {
+            return world.stations[0].goods_received + world.stations[1].goods_received > 0;
+        }
+    }.done);
+    try std.testing.expectEqual(1, w.stations[0].goods_received);
+    try std.testing.expectEqual(0, w.stations[1].goods_received);
+    try std.testing.expectEqual(goods_price, w.stations[0].transactions[0].amount);
+    // A crate is worth four riders of light. Workers light nothing.
+    try std.testing.expectEqual(4, w.stations[0].light.points);
     try std.testing.expectEqual(0, w.missed);
-}
-
-test "a ready-only line leaves the factory without its crate and delivers riders sooner" {
-    var arrived: [2]f64 = undefined;
-    var crates: [2]u32 = undefined;
-    const policies = [_]@import("freight.zig").Policy{ .wait, .ready_only };
-    for (policies, &arrived, &crates) |policy, *at, *goods| {
-        var w: World = undefined;
-        quietWorld(&w);
-        for (0..train_capacity) |_| w.stations[0].waiting.push(.square);
-        try std.testing.expect(w.connect(0, 3) and w.connect(3, 4) and w.connect(4, 1));
-        w.services[0].freight = policy;
-        run(&w, 14);
-        const t = &w.services[0].trains[0];
-        // Both workers got off either way. Only the waiting train brought the ore along, so
-        // only its factory has a shift running; the other left the ore at the mine.
-        try std.testing.expectEqual(policy == .wait, w.industry.factory_time > 0);
-        try std.testing.expectEqual(@as(u8, if (policy == .wait) 0 else 1), w.industry.ore);
-        try std.testing.expectEqual(policy == .wait, t.stop == 2 and !t.moving);
-        const expected_load: ?Economy.Load = if (policy == .wait) .goods else null;
-        try std.testing.expectEqual(expected_load, t.holding_for);
-        try runUntil(&w, struct {
-            fn done(world: *const World) bool {
-                return world.delivered == train_capacity;
-            }
-        }.done);
-        at.* = w.elapsed;
-        // Riders get off before the wagon is unloaded.
-        run(&w, 1);
-        goods.* = w.stations[1].goods_received;
-    }
-    try std.testing.expectEqual([2]u32{ 1, 0 }, crates);
-    // The waiting train holds through a three-second shift at the mine and five at the factory.
-    try std.testing.expect(arrived[0] - arrived[1] > 5);
 }
 
 test "a mine fills up until the factory joins, even with three trains" {

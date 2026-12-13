@@ -212,42 +212,6 @@ test "a move keeps loads the line still takes and drops only the rest" {
     try expect(other.services[0].trains[0].wagon.contains(.ore));
 }
 
-// A hold waits for output this stop ships to a stop ahead. It stays while a stop ahead still
-// takes that output, and ends when none does or the train now stands at another station.
-test "a move keeps a freight hold only while its stop and destination remain" {
-    var w: sim.World = undefined;
-    setup(&w);
-    w.balance = 100000;
-    const s = &w.services[0];
-    const t = &s.trains[0];
-    try expect(w.connect(0, 3));
-    try expect(w.connect(3, 4));
-    // The train stands at the mine on its way to the factory, holding for ore.
-    t.stop = 1;
-    t.dir = 1;
-    t.dist = s.line.?.platform(1, 1);
-    t.from = t.dist;
-    t.holding_for = .ore;
-    try expect(endpoint.move(&w, s, 0, 1));
-    try equal(.ore, t.holding_for);
-    try equal(3, s.line.?.stops[t.stop]);
-    // A town replaces the factory ahead, so the ore has nowhere to go.
-    try expect(endpoint.move(&w, s, 4, 5));
-    try equal(null, t.holding_for);
-
-    // A train at the moved end stands at another station, even with the factory still ahead.
-    var other: sim.World = undefined;
-    setup(&other);
-    other.balance = 100000;
-    try expect(other.connect(3, 4));
-    const held = &other.services[0].trains[0];
-    try equal(0, held.stop);
-    held.holding_for = .ore;
-    try expect(endpoint.move(&other, &other.services[0], 3, 0));
-    try equal(null, held.holding_for);
-    try std.testing.expectEqualSlices(usize, &.{ 0, 4 }, other.services[0].line.?.stopSlice());
-}
-
 // Only an edit that cuts a town off drops the transfers bound for it at a workplace, keeping the
 // rest in order. Towns keep their riders until a new one needs the place, as before.
 test "moving an end drops only cut-off transfers at the factory, once and in order" {

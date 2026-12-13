@@ -4,7 +4,6 @@ const std = @import("std");
 const Economy = @import("Economy.zig");
 const Terrain = @import("Terrain.zig");
 const Light = @import("Light.zig");
-const freight = @import("freight.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
 const transfers = @import("transfer.zig");
@@ -324,8 +323,6 @@ pub const Train = struct {
     dist: f32 = 0,
     /// Distance along the route where the current trip started.
     from: f32 = 0,
-    /// The load whose shift this train is holding for, while stopped.
-    holding_for: ?Economy.Load = null,
     /// Its running cost, and whether it waits at an end for the balance to cover it.
     cost: operating.Cost = .{},
 
@@ -374,8 +371,6 @@ pub const Service = struct {
     line: ?Line = null,
     trains: [max_trains]Train = undefined,
     train_count: usize = 0,
-    /// Whether trains hold for a shift in progress. Survives removing the line.
-    freight: freight.Policy = .wait,
 
     pub fn trainSlice(s: *const Service) []const Train {
         return s.trains[0..s.train_count];
@@ -815,7 +810,6 @@ pub const World = struct {
         t: *Train,
         here: *Station,
         ahead: std.EnumSet(Shape),
-        policy: freight.Policy,
     ) bool {
         const city_ahead = ahead.contains(.circle) or ahead.contains(.square) or
             ahead.contains(.triangle);
@@ -847,11 +841,7 @@ pub const World = struct {
                     incoming += @intFromBool(other.wagon.contains(load));
                 }
             }
-            // Hold for an active shift only if this train can take its output onward.
-            if (policy.shouldWait(&w.industry, load, incoming)) {
-                t.holding_for = load;
-                return true;
-            }
+            // A train takes only stock that is ready. It never holds for a shift in progress.
             if (!w.industry.dispatch(load, incoming)) continue;
             t.wagon.insert(load);
             return true;
@@ -883,7 +873,7 @@ pub const World = struct {
         train.timer = 0;
     }
 
-    /// Only an interval with no boarding, unloading or freight hold permits departure.
+    /// Only an interval with no boarding or unloading permits departure.
     fn boardingDone(w: *World, service_index: usize, train: *Train) bool {
         assert(!train.moving);
         if (train.board_timer < board_interval) return false;
@@ -899,7 +889,6 @@ pub const World = struct {
         unreachable_shapes.remove(here.shape);
         while (train.board_timer >= board_interval) {
             train.board_timer -= board_interval;
-            train.holding_for = null;
             if (train.riders.take(here.shape)) {
                 w.delivered += 1;
                 here.light.arrive();
@@ -910,7 +899,7 @@ pub const World = struct {
             } else if (train.riders.takeAny(unreachable_shapes) != null) {
                 // Their town left the line while they rode, so they get off and give up.
                 w.missed += 1;
-            } else if (w.transferFreight(train, here, ahead, service.freight)) {
+            } else if (w.transferFreight(train, here, ahead)) {
                 continue;
             } else if (train.riders.full()) {
                 return true;

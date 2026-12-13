@@ -346,7 +346,6 @@ const Game = struct {
     fn applyCommands(game: *Game, input: MapInput) void {
         const commands = input.controls.commands;
         if (commands.get(.pause) == .pressed) game.paused = !game.paused;
-        if (commands.get(.freight) == .pressed) game.selectedService().freight.toggle();
         if (commands.get(.train) == .pressed) {
             if (input.controls.shift) {
                 game.retireTrain();
@@ -446,7 +445,7 @@ const Notice = struct {
 };
 
 const Button = enum { left, right, middle };
-const Command = enum { remove_line, pause, restart, train, fit, freight, next_line };
+const Command = enum { remove_line, pause, restart, train, fit, next_line };
 
 const button_codes = std.EnumArray(Button, c_int).init(.{
     .left = c.GLFW_MOUSE_BUTTON_LEFT,
@@ -459,7 +458,6 @@ const command_keys = std.EnumArray(Command, c_int).init(.{
     .restart = c.GLFW_KEY_R,
     .train = c.GLFW_KEY_T,
     .fit = c.GLFW_KEY_0,
-    .freight = c.GLFW_KEY_F,
     .next_line = c.GLFW_KEY_TAB,
 });
 

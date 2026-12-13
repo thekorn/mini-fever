@@ -11,7 +11,6 @@ const Light = @import("Light.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
-const freight = @import("freight.zig");
 const assert = std.debug.assert;
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
@@ -106,13 +105,6 @@ comptime {
     const shortfall = .{ "Track + train", figure, figure };
     assert(std.fmt.count("{s} costs {d} * Need {d} more", shortfall) <= message_len_max);
 }
-
-const freight_label_longest = labels: {
-    const policies = std.enums.values(freight.Policy);
-    var labels: [policies.len][]const u8 = undefined;
-    for (policies, &labels) |policy, *label| label.* = policy.label();
-    break :labels longest(&labels);
-};
 
 /// Whether releasing the current drag on station `to` builds track.
 fn canEndAt(w: *const sim.World, ui: Ui, from: usize, to: usize) bool {
@@ -1193,19 +1185,21 @@ pub const Scene = struct {
         }
     }
 
-    /// What the selected line is doing; an open line shows its freight setting underneath.
+    /// What the selected line is doing; a line with trains shows their running cost underneath.
     fn drawLineStatus(s: *Scene, w: *const sim.World, ui: Ui, middle: f32) void {
         var status_buffer: [status_len_max]u8 = undefined;
         const status = lineStatus(w, ui, &status_buffer);
         const service = &w.services[w.selected];
-        const setting = service.line != null and ui.drag_from == null and ui.rejected_cost == null;
-        const status_top = middle - @as(f32, if (setting) 10 else 4.5);
+        const running = service.train_count > 0 and ui.drag_from == null and
+            ui.rejected_cost == null;
+        const status_top = middle - @as(f32, if (running) 10 else 4.5);
         const status_style: TextStyle = .{ .size = 9, .color = status.color, .tracking = 1.1 };
         s.text(status.text, 232, status_top, status_style);
-        if (setting) {
-            var setting_buffer: [freight_status_len_max]u8 = undefined;
-            const freight_status = freightStatus(service, &setting_buffer);
-            s.text(freight_status, 232, middle + 4, .{ .size = 7, .color = muted, .tracking = 1 });
+        if (running) {
+            var cost_buffer: [message_len_max]u8 = undefined;
+            const cost = service.train_count * operating.per_minute;
+            const cost_status = print(&cost_buffer, "Trains cost {d} a minute", .{cost});
+            s.text(cost_status, 232, middle + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }
     }
 
@@ -1378,41 +1372,6 @@ pub const Scene = struct {
             operating.per_minute,
         }) catch unreachable;
         return .{ .text = out.buffered(), .color = amber };
-    }
-
-    /// The longest freight line: the longest setting, then a train holding for a load or the
-    /// running cost of a full fleet, whichever is longer.
-    const freight_status_len_max = std.fmt.count("F freight * {s}", .{freight_label_longest}) +
-        @max(
-            std.fmt.count(" * Holding at {s} + {d} more", .{
-                station_name_longest,
-                sim.max_trains,
-            }),
-            std.fmt.count(" * Trains cost {d} a minute", .{sim.max_trains * operating.per_minute}),
-        );
-
-    /// The line's freight setting, then where a train holds for a load, or else what the
-    /// line's trains cost to run.
-    fn freightStatus(service: *const sim.Service, buffer: []u8) []const u8 {
-        assert(buffer.len >= freight_status_len_max);
-        const line = &service.line.?;
-        var out: std.Io.Writer = .fixed(buffer);
-        out.print("F freight * {s}", .{service.freight.label()}) catch unreachable;
-        var holding: usize = 0;
-        for (service.trainSlice()) |t| {
-            if (t.holding_for == null) continue;
-            holding += 1;
-            if (holding == 1) {
-                const stop = stationName(line.stops[t.stop]);
-                out.print(" * Holding at {s}", .{stop}) catch unreachable;
-            }
-        }
-        if (holding > 1) out.print(" + {d} more", .{holding - 1}) catch unreachable;
-        if (holding == 0 and service.train_count > 0) {
-            const cost = service.train_count * operating.per_minute;
-            out.print(" * Trains cost {d} a minute", .{cost}) catch unreachable;
-        }
-        return out.buffered();
     }
 
     const status_len_max = @max(message_len_max, train_status_len_max);
