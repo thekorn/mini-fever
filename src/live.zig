@@ -16,13 +16,15 @@ pub fn close(self: *Live) void {
 pub fn poll(self: *Live) void {
     var ready_buf: [1024]u8 = undefined;
     var path_buf: [1024]u8 = undefined;
-    const ready = std.mem.printSentinel(&ready_buf, "{s}/ready", .{self.dir}, 0) catch unreachable;
+    const ready = std.mem.printSentinel(&ready_buf, "{s}/ready", .{self.dir}, 0) catch return;
     // A fresh filename prevents the dynamic loader from reusing the active image.
-    const path = std.mem.printSentinel(&path_buf, "{s}/scene-{d}", .{ self.dir, self.generation }, 0) catch unreachable;
+    const path = std.mem.printSentinel(&path_buf, "{s}/scene-{d}", .{ self.dir, self.generation }, 0) catch return;
     if (c.rename(ready, path) != 0) return;
     self.generation += 1;
     defer _ = c.unlink(path);
-    const handle = c.dlopen(path, .{ .NOW = true }) orelse {
+    var flags = c.RTLD{ .NOW = true };
+    if (@hasField(c.RTLD, "LOCAL")) flags.LOCAL = true;
+    const handle = c.dlopen(path, flags) orelse {
         std.log.err("Keeping previous scene: {s}", .{c.dlerror() orelse "load failed"});
         return;
     };
@@ -33,6 +35,6 @@ pub fn poll(self: *Live) void {
     };
     self.close();
     self.handle = handle;
-    self.draw = @ptrCast(symbol);
+    self.draw = @ptrCast(@alignCast(symbol));
     std.log.info("Scene reloaded", .{});
 }

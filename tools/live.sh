@@ -14,18 +14,20 @@ cleanup() {
 trap cleanup EXIT
 
 host_sources() {
-    for file in build.zig build.zig.zon src/* shaders/*; do
+    local files=(build.zig build.zig.zon shaders/*)
+    for file in src/*.zig src/*.cpp src/*.h; do
         case $file in
-            src/scene.zig|src/font.zig|src/*test*.zig) continue ;;
+            src/scene.zig|src/font.zig|src/*_test.zig|src/tests.zig|src/test_runner.zig) continue ;;
         esac
-        echo "$file"
-    done | xargs cksum
+        files+=("$file")
+    done
+    cksum "${files[@]}"
 }
 
 # Compile each replacement against the same world and frame definitions as
 # the executable, even if the developer edits those files during play.
 host=$(host_sources)
-cp src/{frame,board,sim,terrain,economy,scene,font}.zig "$dir/"
+cp src/*.zig "$dir/"
 zig build --prefix "$dir"
 if [[ $(host_sources) != "$host" ]]; then
     echo 'Host changed during the build. Run tools/live.sh again.' >&2
@@ -35,7 +37,7 @@ fi
 watch() {
     echo 'Live: src/scene.zig and src/font.zig. Restart for other changes.'
     while sleep 0.3; do
-        current=$(host_sources)
+        current=$(host_sources) || continue
         if [[ $current != "$host" ]]; then
             echo 'Host changed. Restart to apply it. Live drawing still uses the original host.' >&2
             host=$current

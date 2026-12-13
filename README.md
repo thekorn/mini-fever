@@ -29,6 +29,20 @@ With [direnv](https://direnv.net), run `direnv allow` once and the shell loads w
 
 Without devenv, `nix develop` opens the same shell from `flake.nix`. Both build it from `nix/dev-env.nix`, so add tools and environment variables there.
 
+### Hot reload on Linux and macOS
+
+From the repository root, run:
+
+```sh
+devenv shell -- ./tools/live.sh
+```
+
+Start a game and build a line. In `src/scene.zig`, change `const coral = rgb(0xFF7961);` to `const coral = rgb(0x42D7FF);` and save. The route and trains turn blue when the terminal prints `Scene reloaded`. Space pauses the simulation if you want to compare the same frame. No need to press R: that starts a new map.
+
+Edit **`src/scene.zig` and `src/font.zig`** for the landscape, stations, routes, trains, labels, bars and glyphs. The watcher compiles a shared library in the background. The game swaps drawing code between frames and keeps the map, line, trains, budget and camera. Try `rgb(broken)` to see a compiler error. The last working scene stays on screen if compilation or loading fails. Fix the error and save to retry. This runs native code, so an edit that compiles but panics can still crash the game.
+
+**Restart the script for other changes**, including simulation rules, data layouts, input, camera controls, shaders, Vulkan, audio, the title and the Developer panel. The terminal warns about changes to host sources. Each replacement reads the world using the session’s original type definitions. Keep drawing code stateless and never retain frame pointers. `zig build run` still uses the built-in scene with no watcher.
+
 ### Simulation tests and coverage
 
 `devenv test` runs `zig build test` as a separate check. Both use [Karl Seguin's runner](https://gist.github.com/karlseguin/c6bea5b35e4e8d26af6f81c22cb5d76b). To run one group, try `TEST_FILTER=boarding zig build test`.

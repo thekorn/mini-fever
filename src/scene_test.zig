@@ -80,9 +80,15 @@ test "a busy freight line fits the frame and draws later layers in front" {
 
     const vertices = try std.testing.allocator.alloc(Vertex, 1 << 18);
     defer std.testing.allocator.free(vertices);
-    var scene: Scene = .{ .vertices = vertices };
-    scene.drawWorld(&world, .{ .cursor = map_center, .hover = null, .drag_from = null, .paused = true, .rejected_cost = null }, .{});
-    const frame = scene.items();
+    const drawing = @import("frame.zig");
+    var input = drawing.Frame{
+        .world = &world,
+        .camera = .{},
+        .ui = .{ .cursor = map_center, .hover = null, .drag_from = null, .paused = true, .rejected_cost = null },
+        .vertices = vertices,
+    };
+    const frame = vertices[0..drawing.draw(&input)];
+    try std.testing.expectEqual(view.background, input.background);
     try std.testing.expect(frame.len > 0 and frame.len + 3 <= vertices.len);
     try std.testing.expectEqual(0, frame.len % 3);
     var depth: f32 = 1;
