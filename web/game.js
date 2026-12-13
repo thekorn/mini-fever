@@ -1,7 +1,7 @@
 const canvas = document.querySelector('canvas');
 const loading = document.querySelector('main');
 const start = document.querySelector('button');
-const status = document.querySelector('[role=status]');
+const loadingStatus = loading.querySelector('[role=status]');
 const width = 1280, height = 720;
 
 function renderer(gl) {
@@ -186,5 +186,5 @@ try {
     canvas.hidden = true;
     loading.hidden = false;
     start.hidden = true;
-    status.textContent = error.message;
+    loadingStatus.textContent = error.message;
 }
