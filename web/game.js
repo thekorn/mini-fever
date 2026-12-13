@@ -163,7 +163,7 @@ function play(game, draw) {
 
     let last = performance.now(), score = -1;
     function frame(now) {
-        draw(game, game.frame(Math.min(0.1, Math.max(0, now - last) / 1000)));
+        draw(game, game.frame(Math.max(0, now - last) / 1000));
         last = now;
         if (score !== game.delivered()) {
             score = game.delivered();

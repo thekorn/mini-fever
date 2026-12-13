@@ -9,6 +9,7 @@ const board_view = @import("board.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
 const operating = @import("operating.zig");
+const FixedStep = @import("FixedStep.zig");
 const Frame = @import("Frame.zig");
 const Live = @import("Live.zig");
 const vk = @import("vk.zig");
@@ -31,15 +32,13 @@ var quitting = std.atomic.Value(bool).init(false);
 
 /// How long a rejected purchase stays on screen, unless the balance covers it sooner.
 const notice_duration_s = 3;
-/// Caps one frame's step, so a stall does not jump the simulation ahead.
-const frame_dt_s_max = 0.1;
 /// Bounds the wait for events while minimized to one frame at 60 Hz. The debug server takes one
 /// command per frame and counts its quit timeout in frames, so both keep their visible timing.
-const hidden_wait_s_max = 1.0 / 60.0;
+const hidden_wait_s_max = FixedStep.step_s;
 
 comptime {
     // A shorter wait than the step cap means minimized frames still advance in real time.
-    assert(hidden_wait_s_max < frame_dt_s_max);
+    assert(hidden_wait_s_max < FixedStep.frame_s_max);
 }
 
 fn requestExit(_: std.posix.SIG) callconv(.c) void {
@@ -148,7 +147,7 @@ fn run(native: Native, game: *Game) !void {
         }
         defer player.target.store(native.music.gain(), .monotonic);
         const now_s = c.glfwGetTime();
-        const dt_s: f32 = @floatCast(@min(now_s - last_time_s, frame_dt_s_max));
+        const frame_s = @min(now_s - last_time_s, FixedStep.frame_s_max);
         last_time_s = now_s;
 
         // Consume sticky input even while minimized so it cannot replay on restore.
@@ -164,7 +163,7 @@ fn run(native: Native, game: *Game) !void {
         }
         if (hidden) {
             // Nothing can be seen or clicked, so only the simulation moves on until a restore.
-            if (playing) advance(window, game, &score_shown, dt_s);
+            if (playing) advance(window, game, &score_shown, frame_s);
             c.glfwWaitEventsTimeout(hidden_wait_s_max);
             continue;
         }
@@ -176,7 +175,7 @@ fn run(native: Native, game: *Game) !void {
             try playFrame(native, game, &score_shown, .{
                 .controls = controls,
                 .now_s = now_s,
-                .dt_s = dt_s,
+                .frame_s = frame_s,
             });
         } else {
             scroll_steps = 0;
@@ -193,7 +192,7 @@ fn playFrame(
     native: Native,
     game: *Game,
     score_shown: *?Score,
-    input: struct { controls: Controls, now_s: f64, dt_s: f32 },
+    input: struct { controls: Controls, now_s: f64, frame_s: f64 },
 ) !void {
     // Input: the panel claims the pointer first, then the map takes gestures and keys.
     try native.renderer.ensurePanel();
@@ -205,11 +204,11 @@ fn playFrame(
         .over_map = !panel_captured and scene.overMap(pointer.position),
         .scroll_steps = scroll_steps,
         .now_s = input.now_s,
-        .dt_s = input.dt_s,
+        .dt_s = @floatCast(input.frame_s),
     });
     scroll_steps = 0;
 
-    advance(native.window, game, score_shown, input.dt_s);
+    advance(native.window, game, score_shown, input.frame_s);
 
     // Drawing.
     if (native.live.dir.len != 0) native.live.poll();
@@ -223,11 +222,12 @@ fn playFrame(
     try native.renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
 }
 
-/// Steps the simulation unless paused and keeps the score in the window title current.
-fn advance(window: *c.GLFWwindow, game: *Game, score_shown: *?Score, dt_s: f32) void {
-    assert(dt_s >= 0);
-    assert(dt_s <= frame_dt_s_max);
-    if (!game.paused) game.world.update(dt_s);
+/// Steps the simulation in fixed steps unless paused, so a pause banks no time, and keeps the
+/// score in the window title current.
+fn advance(window: *c.GLFWwindow, game: *Game, score_shown: *?Score, frame_s: f64) void {
+    assert(frame_s >= 0);
+    assert(frame_s <= FixedStep.frame_s_max);
+    if (!game.paused) game.fixed_step.advance(&game.world, frame_s);
     showScore(window, score_shown, &game.world);
 }
 
@@ -246,6 +246,7 @@ fn windowHidden(window: *c.GLFWwindow) bool {
 /// The state of one game on the map. A restart resets all of it except the pause.
 const Game = struct {
     world: sim.World,
+    fixed_step: FixedStep = .{},
     camera: scene.Camera = .{},
     gesture: Gesture = .{},
     notice: Notice = .{},
@@ -378,6 +379,7 @@ const Game = struct {
 
     fn restart(game: *Game, seed: u64) void {
         game.world.init(seed);
+        game.fixed_step = .{};
         game.camera = .{};
         game.gesture = .{};
         game.notice.clear();

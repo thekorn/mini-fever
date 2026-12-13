@@ -10,12 +10,14 @@ const network = @import("network.zig");
 const operating = @import("operating.zig");
 const title = @import("title.zig");
 const controls = @import("ui.zig");
+const FixedStep = @import("FixedStep.zig");
 
 /// How long a rejected purchase stays on screen, unless the balance covers it sooner.
 const notice_duration_s = 3;
 
 var vertices: [board.vertex_count_max]scene.Vertex = undefined;
 var world: sim.World = undefined;
+var fixed_step: FixedStep = .{};
 var camera: scene.Camera = .{};
 var overlay: scene.Ui = .{
     .cursor = .{ 0, 0 },
@@ -62,6 +64,7 @@ export fn titleFrame(time: f32, x: f32, y: f32, press_edge: bool, release_edge: 
 /// Starts the first game and every restart. Like the native R, a restart keeps the pause.
 export fn start(seed: u32) void {
     world.init(seed);
+    fixed_step = .{};
     camera = .{};
     cancel();
     overlay.rejected_cost = null;
@@ -179,10 +182,14 @@ export fn vertexData() [*]const scene.Vertex {
     return &vertices;
 }
 
-export fn frame(dt_s: f32) usize {
+/// Draws one animation frame `frame_s` seconds after the previous one. The simulation steps in
+/// fixed steps with the native host, and the camera and notice follow the capped frame time.
+export fn frame(frame_s: f64) usize {
+    assert(frame_s >= 0);
+    const dt_s: f32 = @floatCast(@min(frame_s, FixedStep.frame_s_max));
     camera.update(dt_s, pointer, 0, sim.splat(0));
     pick();
-    if (!overlay.paused) world.update(dt_s);
+    if (!overlay.paused) fixed_step.advance(&world, frame_s);
     notice_left_s -= dt_s;
     if (overlay.rejected_cost) |cost| {
         if (notice_left_s <= 0 or world.balance >= cost) overlay.rejected_cost = null;
