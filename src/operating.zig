@@ -1,0 +1,38 @@
+//! Each train pays for its own minutes in service, starting when it joins the line.
+const std = @import("std");
+const sim = @import("sim.zig");
+
+pub const per_minute = 70;
+
+pub const Cost = struct {
+    seconds: f64 = 0,
+    waiting: bool = false,
+
+    /// Keep billing the trip to the terminus, but not the time parked there.
+    pub fn tick(cost: *Cost, dt: f32, balance: *u64) void {
+        if (!cost.waiting) cost.seconds += dt;
+        while (cost.seconds >= 60 and balance.* >= per_minute) {
+            balance.* -= per_minute;
+            cost.seconds -= 60;
+        }
+        if (cost.seconds < 60) cost.waiting = false;
+    }
+
+    pub fn canDepart(cost: *Cost, stop: usize, len: usize) bool {
+        cost.waiting = cost.seconds >= 60 and (stop == 0 or stop == len - 1);
+        return !cost.waiting;
+    }
+
+    pub fn parked(cost: *const Cost) bool {
+        return cost.waiting;
+    }
+};
+
+/// Retire a train without selling the track. Its riders are lost as on disconnect.
+pub fn retire(w: *sim.World, s: *sim.Service, index: usize) bool {
+    if (index >= s.train_count) return false;
+    w.missed += @intCast(s.trains[index].riders.len);
+    std.mem.copyForwards(sim.Train, s.trains[index .. s.train_count - 1], s.trains[index + 1 .. s.train_count]);
+    s.train_count -= 1;
+    return true;
+}

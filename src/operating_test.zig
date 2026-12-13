@@ -1,0 +1,87 @@
+const std = @import("std");
+const operating = @import("operating.zig");
+const sim = @import("sim.zig");
+
+test "trains pay separately for each full minute and keep the remainder" {
+    var first: operating.Cost = .{};
+    var second: operating.Cost = .{};
+    var balance: u64 = 300;
+    first.tick(59.75, &balance);
+    try std.testing.expectEqual(300, balance);
+    first.tick(0.5, &balance);
+    second.tick(0.5, &balance);
+    try std.testing.expectEqual(230, balance);
+    first.tick(59.75, &balance);
+    second.tick(59.75, &balance);
+    try std.testing.expectEqual(90, balance);
+}
+
+test "an unpaid train can reach either end and only owes one bill after waiting" {
+    var cost: operating.Cost = .{};
+    var balance: u64 = 69;
+    cost.tick(60, &balance);
+    try std.testing.expectEqual(69, balance);
+    try std.testing.expect(cost.canDepart(1, 3));
+    try std.testing.expect(!cost.parked());
+    try std.testing.expect(!cost.canDepart(0, 3));
+    try std.testing.expect(!cost.canDepart(2, 3));
+    try std.testing.expect(cost.parked());
+    cost.tick(180, &balance);
+    balance += 1;
+    cost.tick(0, &balance);
+    try std.testing.expectEqual(0, balance);
+    try std.testing.expect(!cost.parked());
+    try std.testing.expect(cost.canDepart(2, 3));
+    cost.tick(59, &balance);
+    try std.testing.expect(cost.canDepart(0, 3));
+}
+
+test "retirement loses only this train's riders and keeps the rest in order" {
+    var w = sim.World.init(1);
+    var s: sim.Service = .{ .trains = .{ .{ .stop = 2 }, .{ .stop = 0 }, .{ .stop = 1 } }, .train_count = 3 };
+    s.trains[1].riders.push(.square);
+    s.trains[2].riders.push(.circle);
+    w.missed = 5;
+    try std.testing.expect(operating.retire(&w, &s, 1));
+    try std.testing.expectEqual(2, s.train_count);
+    try std.testing.expectEqual(6, w.missed);
+    try std.testing.expectEqual(2, s.trains[0].stop);
+    try std.testing.expectEqual(1, s.trains[1].stop);
+    try std.testing.expectEqual(1, s.trains[1].riders.len);
+    try std.testing.expect(!operating.retire(&w, &s, 2));
+    try std.testing.expectEqual(2, s.train_count);
+    try std.testing.expectEqual(6, w.missed);
+}
+
+test "a quiet train waits at the platform and restarts when its minute is paid" {
+    var w = sim.World.init(1);
+    for (w.stationSlice()) |*station| station.spawn_timer = std.math.inf(f32);
+    try std.testing.expect(w.connect(0, 1));
+    w.balance = 69;
+    for (0..180 * 60) |_| w.update(1.0 / 60.0);
+    const train = &w.trainSlice()[0];
+    try std.testing.expect(train.cost.parked());
+    try std.testing.expect(!train.moving);
+    try std.testing.expectEqual(69, w.balance);
+    w.balance += 1;
+    for (0..60) |_| w.update(1.0 / 60.0);
+    try std.testing.expectEqual(0, w.balance);
+    try std.testing.expect(!train.cost.parked());
+    try std.testing.expect(train.moving);
+}
+
+test "the README opening buys a full fleet without parking for ten minutes" {
+    for (1..31) |seed| {
+        var w = sim.World.init(seed);
+        try std.testing.expect(w.connect(0, 3));
+        try std.testing.expect(w.connect(3, 4));
+        try std.testing.expect(w.connect(4, 1));
+        for (0..600 * 60) |_| {
+            _ = w.addTrain();
+            w.update(1.0 / 60.0);
+            for (w.trainSlice()) |*train| try std.testing.expect(!train.cost.parked());
+        }
+        try std.testing.expectEqual(sim.max_trains, w.trainSlice().len);
+        try std.testing.expect(w.balance > sim.starting_budget);
+    }
+}
