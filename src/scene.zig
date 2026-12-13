@@ -8,6 +8,7 @@ const font = @import("font.zig");
 const lighting = @import("light.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
+const operating = @import("operating.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
@@ -623,8 +624,10 @@ pub const Scene = struct {
 
         s.roundRect(pose.pos, front, 42, 24, 16, fade(white, 0.06));
         s.roundRect(pose.pos, front, 34.5, 16.5, 8, casing);
-        s.roundRect(pose.pos, front, 32, 14, 6.5, white);
-        s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, color);
+        // A train waiting for its running cost goes dark inside an amber outline.
+        const parked = t.cost.parked();
+        s.roundRect(pose.pos, front, 32, 14, 6.5, if (parked) amber else white);
+        s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, if (parked) border else color);
         s.box(pose.pos + front * splat(23.5), front, 1.8, 9, casing);
         // Riders sit in two rows of three behind the cab, in the shape of where they are going.
         for (t.riders.slice(), 0..) |dest, k| {
@@ -808,12 +811,28 @@ pub const Scene = struct {
         } else if (w.services[w.selected].line) |line| blk: {
             // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
-            for (w.trainSlice(), 0..) |t, k| {
-                const verb = if (t.moving) "To" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
-                const sep = if (k > 0) " * " else "";
+            if (w.services[w.selected].train_count == 0) {
+                status_color = muted;
+                break :blk std.mem.print(&buf, "No trains on {s} * T adds one for {d}", .{ tag, sim.train_price }) catch unreachable;
+            }
+            // Trains waiting for their running cost are counted together at the end.
+            const count = w.services[w.selected].train_count;
+            var unpaid: usize = 0;
+            for (w.trainSlice()) |t| {
+                if (t.cost.parked()) {
+                    unpaid += 1;
+                    continue;
+                }
+                const verb = if (t.moving) "To" else if (count == 1) "Boarding at" else "At";
+                const sep = if (out.end > 0) " * " else "";
                 out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
             }
-            if (w.services[w.selected].train_count == 1) out.writeAll(" aboard") catch {};
+            if (count == 1 and unpaid == 0) out.writeAll(" aboard") catch {};
+            if (unpaid > 0) {
+                status_color = amber;
+                const sep = if (out.end > 0) " * " else "";
+                out.print("{s}{d} waiting for funds * Need {d} each", .{ sep, unpaid, operating.per_minute }) catch {};
+            }
             break :blk out.buffered();
         } else opening;
         // An open line shows its freight setting under what its trains are doing.
@@ -830,11 +849,12 @@ pub const Scene = struct {
                 if (holding == 1) out.print(" * Holding at {s}", .{stationName(service.line.?.stops[t.stop])}) catch {};
             }
             if (holding > 1) out.print(" + {d} more", .{holding - 1}) catch {};
+            if (holding == 0 and service.train_count > 0) out.print(" * Trains cost {d} a minute", .{service.train_count * operating.per_minute}) catch {};
             s.text(out.buffered(), 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
         const controls = std.mem.print(&buf, "Tab line * 0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
         s.text(controls, width - 28, mid - 10, hint);
-        s.text("Shift-drag moves an end * Right-click removes line", width - 28, mid + 3, hint);
+        s.text("Shift-T retires train * Shift-drag moves end * Right-click removes line", width - 28, mid + 3, hint);
     }
 };

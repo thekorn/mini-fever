@@ -94,11 +94,11 @@ function play(game, draw) {
         game.zoom(Math.max(-5, Math.min(5, -steps)));
     };
     const controls = { Digit0: game.fit, Space: game.pause, Backspace: game.disconnect,
-                       KeyT: game.addTrain, KeyF: game.toggleFreight, Tab: game.nextLine, KeyR: restart };
+                       KeyT: event => (event.shiftKey ? game.retireTrain : game.addTrain)(), KeyF: game.toggleFreight, Tab: game.nextLine, KeyR: restart };
     window.onkeydown = event => {
         if (event.ctrlKey || event.metaKey || event.altKey || !controls[event.code]) return;
         event.preventDefault();
-        if (!event.repeat) controls[event.code]();
+        if (!event.repeat) controls[event.code](event);
     };
 
     let last = performance.now(), score = -1;

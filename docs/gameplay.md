@@ -18,6 +18,8 @@ The icons beside each train show its separate wagon: a person for each worker, a
 
 You start with **2,000**. Track costs 1 per map unit along the bends, rounded up for each new connection. Each train costs 500. Drag onto a station to preview the price in the footer before releasing. Opening a line includes its first train. The four stops above cost at most 1,700 altogether, leaving at least 300. Removing a line gives no refund.
 
+Each train also costs **70 for every minute** it runs, taken from the budget a minute at a time. The footer shows what the selected line's trains cost together. A train the budget cannot pay finishes its trip to an end of the line and waits there, dark inside an amber outline, until the budget covers its minute. Waiting costs nothing. A busy train earns about ten times its cost.
+
 Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a city. Ore earns nothing on its own. If you run short, wait for deliveries, restart with R, or click **Budget +1000** in the Developer panel, even while paused.
 
 ## Controls
@@ -30,6 +32,7 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 - Hold Shift and drag from a station at either end of the selected line to a station it doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims. With both lines open, a move must keep exactly one shared station.
 - Press T to add a train to the selected line, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
+- Press Shift+T to retire the selected line's newest train. Its running cost stops, its riders give up, and the track stays. There is no refund. A line with no trains keeps its track, and T buys a train for it again.
 - Right-click a line to remove it, or press Backspace to remove the selected one. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
 - Press F to switch the selected line between waiting for freight and ready only. The footer shows the current setting.
 - Space pauses, R starts a new game, and Esc quits.

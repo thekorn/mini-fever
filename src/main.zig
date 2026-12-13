@@ -7,6 +7,7 @@ const scene = @import("scene.zig");
 const board_view = @import("board.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
+const operating = @import("operating.zig");
 const frame = @import("frame.zig");
 const Live = @import("live.zig");
 const vk = @import("vk.zig");
@@ -101,6 +102,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const fit = keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0));
         const freight = keys.update(5, c.glfwGetKey(window, c.GLFW_KEY_F));
         const next_line = keys.update(6, c.glfwGetKey(window, c.GLFW_KEY_TAB));
+        const shift = c.glfwGetKey(window, c.GLFW_KEY_LEFT_SHIFT) == c.GLFW_PRESS or c.glfwGetKey(window, c.GLFW_KEY_RIGHT_SHIFT) == c.GLFW_PRESS;
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         if (!playing) {
             scroll = 0;
@@ -137,7 +139,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (over_map and left == .pressed and pan_from == null) {
             drag_from = hover;
             // Shift on a line end moves that end; any other drag extends as before.
-            const shift = c.glfwGetKey(window, c.GLFW_KEY_LEFT_SHIFT) == c.GLFW_PRESS or c.glfwGetKey(window, c.GLFW_KEY_RIGHT_SHIFT) == c.GLFW_PRESS;
             move_end = if (hover) |from| shift and endpoint.anchor(&world.services[world.selected], from) != null else false;
         }
         if (over_map and (middle == .pressed or (left == .pressed and hover == null))) pan_from = pointer;
@@ -169,7 +170,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (pause == .pressed) paused = !paused;
         if (freight == .pressed) world.services[world.selected].freight.toggle();
         if (add_train == .pressed) {
-            if (!world.addTrain() and world.services[world.selected].line != null and world.services[world.selected].train_count < sim.max_trains) {
+            const service = &world.services[world.selected];
+            // Shift+T retires the newest train, which stops its running cost. The track stays.
+            if (shift) {
+                if (service.train_count > 0) _ = operating.retire(&world, service, service.train_count - 1);
+                rejected_cost = null;
+            } else if (!world.addTrain() and service.line != null and service.train_count < sim.max_trains) {
                 rejected_cost = sim.train_price;
                 notice_until = now + 3;
             } else rejected_cost = null;

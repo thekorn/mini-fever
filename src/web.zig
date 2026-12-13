@@ -4,6 +4,7 @@ const scene = @import("scene.zig");
 const board = @import("board.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
+const operating = @import("operating.zig");
 
 var vertices: [1 << 18]scene.Vertex = undefined;
 var world: sim.World = undefined;
@@ -92,6 +93,12 @@ export fn addTrain() void {
     const service = &world.services[world.selected];
     ui.rejected_cost = if (!world.addTrain() and service.line != null and service.train_count < sim.max_trains) sim.train_price else null;
     notice_left = 3;
+}
+
+export fn retireTrain() void {
+    const service = &world.services[world.selected];
+    if (service.train_count > 0) _ = operating.retire(&world, service, service.train_count - 1);
+    ui.rejected_cost = null;
 }
 
 export fn nextLine() void {

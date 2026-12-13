@@ -5,6 +5,7 @@ test {
     _ = @import("freight_test.zig");
     _ = @import("light_test.zig");
     _ = @import("network_test.zig");
+    _ = @import("operating_test.zig");
     _ = @import("player_test.zig");
     _ = @import("scene_test.zig");
     _ = @import("scripted_test.zig");

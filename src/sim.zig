@@ -6,6 +6,7 @@ const geography = @import("terrain.zig");
 const lighting = @import("light.zig");
 const freight = @import("freight.zig");
 const network = @import("network.zig");
+const operating = @import("operating.zig");
 const transfers = @import("transfer.zig");
 
 pub const starting_budget = 2000;
@@ -243,6 +244,8 @@ pub const Train = struct {
     from: f32 = 0,
     /// The load whose shift this train is holding for, while stopped.
     holding_for: ?economy.Load = null,
+    /// Its running cost, and whether it waits at an end for the balance to cover it.
+    cost: operating.Cost = .{},
 };
 
 /// One line and the trains that run on it.
@@ -531,6 +534,8 @@ pub const World = struct {
         const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(s.train_count));
         for (s.trainSlice(), 0..) |*other, i| {
             if (i == own) continue;
+            // A train waiting for its running cost holds nobody else up.
+            if (other.cost.parked()) continue;
             const lead = @mod(cyclePosition(line, other) - cyclePosition(line, t), round_trip);
             // Two trains in exactly the same place: only the later one waits.
             if (lead == 0 and i > own) continue;
@@ -618,6 +623,7 @@ pub const World = struct {
         const line = &s.line.?;
         const t = &s.trains[own];
         t.timer += dt;
+        t.cost.tick(dt, &w.balance);
         if (t.moving) {
             const target = line.platform(t.stop, t.dir);
             const duration = @abs(target - t.from) / train_speed + ramp_time;
@@ -666,7 +672,8 @@ pub const World = struct {
                 done = true;
             }
         }
-        if (done and t.timer >= min_dwell and !holdsForHeadway(s, own)) {
+        // A train the balance cannot pay for stays at an end of the line until it can.
+        if (done and t.timer >= min_dwell and t.cost.canDepart(t.stop, line.len) and !holdsForHeadway(s, own)) {
             t.moving = true;
             t.from = t.dist;
             t.stop = @intCast(@as(isize, @intCast(t.stop)) + t.dir);
