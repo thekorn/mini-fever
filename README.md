@@ -58,11 +58,12 @@ The map has three stations: Pine End, a circle; Millbank, a square; and Highmoor
 
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
 - Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
-- The train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
+- Once T1 reaches three stops, a second train joins at the far end, so the two run in opposite directions. At either end of the line a train waits until the other is far enough ahead, which keeps them from bunching.
+- Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
 - Right-click the line or press Backspace to remove it. Passengers on board give up.
 - Space pauses, R starts a new game, and Esc quits.
 
-The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what the train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
+The header counts delivered passengers and, in amber, passengers who gave up because their station was full or their line was removed. A station's board turns amber and then coral, and a coral halo grows around the station, as it fills up. The footer says what each train is doing and how many riders it carries. Passengers arrive faster as time goes on. The window title shows both counts too.
 
 `zig build test` runs the simulation tests, which need no GPU or display.
 

@@ -31,6 +31,11 @@ pub const min_dwell = 0.8;
 /// Trains stop this far along the line from a station's center, so the station stays visible.
 pub const platform_gap = 52.0;
 pub const max_stations = 8;
+pub const max_trains = 2;
+/// A line this long runs a second train, starting from the far end.
+pub const second_train_stops = 3;
+/// Share of an even spacing a train waits for at the end of the line before leaving.
+pub const headway_share = 0.85;
 
 /// A fixed-capacity queue of passengers in arrival order.
 pub fn Passengers(comptime capacity: usize) type {
@@ -210,7 +215,8 @@ pub const World = struct {
     stations: [max_stations]Station = undefined,
     station_count: usize = 0,
     line: ?Line = null,
-    train: Train = .{},
+    trains: [max_trains]Train = undefined,
+    train_count: usize = 0,
     rng: std.Random.DefaultPrng,
     delivered: u32 = 0,
     /// Passengers who gave up because their station was full or their train was removed.
@@ -264,7 +270,8 @@ pub const World = struct {
             line.rebuild(stations);
             w.line = line;
             // As if it had arrived from the far end and turned around.
-            w.train = .{ .dist = line.platform(0, -1) };
+            w.trains[0] = .{ .dist = line.platform(0, -1) };
+            w.train_count = 1;
             return true;
         }
 
@@ -281,11 +288,19 @@ pub const World = struct {
             line.stops[0] = new;
             line.len += 1;
             line.rebuild(stations);
-            // The route now starts further back, so the train's place along it moves too.
+            // The route now starts further back, so each train's place along it moves too.
             const shift = line.route.totalLength() - old_len;
-            w.train.stop += 1;
-            w.train.dist += shift;
-            w.train.from += shift;
+            for (w.trains[0..w.train_count]) |*t| {
+                t.stop += 1;
+                t.dist += shift;
+                t.from += shift;
+            }
+        }
+        if (line.len >= second_train_stops and w.train_count < max_trains) {
+            // The new train starts at the last stop heading back, opposite the first one.
+            const last = line.len - 1;
+            w.trains[w.train_count] = .{ .stop = last, .dir = -1, .dist = line.platform(last, 1) };
+            w.train_count += 1;
         }
         return true;
     }
@@ -293,13 +308,19 @@ pub const World = struct {
     /// Removes the line; passengers on board are lost.
     pub fn disconnect(w: *World) void {
         if (w.line == null) return;
-        w.missed += @intCast(w.train.riders.len);
+        for (w.trains[0..w.train_count]) |t| w.missed += @intCast(t.riders.len);
+        w.train_count = 0;
         w.line = null;
     }
 
-    pub fn trainPose(w: *const World) ?Route.Sample {
+    pub fn trainSlice(w: *const World) []const Train {
+        return w.trains[0..w.train_count];
+    }
+
+    pub fn trainPose(w: *const World, i: usize) ?Route.Sample {
         const line = w.line orelse return null;
-        return line.route.sample(w.train.dist);
+        if (i >= w.train_count) return null;
+        return line.route.sample(w.trains[i].dist);
     }
 
     pub fn update(w: *World, dt: f32) void {
@@ -312,7 +333,7 @@ pub const World = struct {
                 s.spawn_timer += w.spawnDelay();
             }
         }
-        if (w.line) |*line| w.updateTrain(line, dt);
+        if (w.line) |*line| for (0..w.train_count) |i| w.updateTrain(line, i, dt);
     }
 
     /// Passengers arrive faster as the game goes on.
@@ -339,6 +360,29 @@ pub const World = struct {
         s.waiting.push(choices[w.rng.random().uintLessThan(usize, n)]);
     }
 
+    /// How far a train is around the line's round trip: out along the route, then back.
+    fn cyclePosition(line: *const Line, t: *const Train) f32 {
+        const len = line.route.totalLength();
+        return if (t.dir > 0) t.dist else 2 * len - t.dist;
+    }
+
+    /// At either end of the line, a train waits until the train ahead of it on the round trip
+    /// has a fair share of the trip's lead, so trains spread out instead of bunching.
+    fn holdsForHeadway(w: *const World, line: *const Line, own: usize) bool {
+        const t = &w.trains[own];
+        if (t.stop != 0 and t.stop != line.len - 1) return false;
+        const round_trip = 2 * line.route.totalLength();
+        const fair_lead = round_trip * headway_share / @as(f32, @floatFromInt(w.train_count));
+        for (w.trains[0..w.train_count], 0..) |*other, i| {
+            if (i == own) continue;
+            const lead = @mod(cyclePosition(line, other) - cyclePosition(line, t), round_trip);
+            // Two trains in exactly the same place: only the later one waits.
+            if (lead == 0 and i > own) continue;
+            if (lead < fair_lead) return true;
+        }
+        return false;
+    }
+
     /// Shapes of the stops after stop `i` in direction `dir`.
     fn shapesAhead(w: *const World, line: *const Line, i: usize, dir: i8) std.EnumSet(Shape) {
         var set: std.EnumSet(Shape) = .empty;
@@ -347,8 +391,8 @@ pub const World = struct {
         return set;
     }
 
-    fn updateTrain(w: *World, line: *const Line, dt: f32) void {
-        const t = &w.train;
+    fn updateTrain(w: *World, line: *const Line, own: usize, dt: f32) void {
+        const t = &w.trains[own];
         t.timer += dt;
         if (t.moving) {
             const target = line.platform(t.stop, t.dir);
@@ -385,7 +429,7 @@ pub const World = struct {
                 done = true;
             }
         }
-        if (done and t.timer >= min_dwell) {
+        if (done and t.timer >= min_dwell and !w.holdsForHeadway(line, own)) {
             t.moving = true;
             t.from = t.dist;
             t.stop = @intCast(@as(isize, @intCast(t.stop)) + t.dir);
@@ -431,13 +475,13 @@ test "the train carries everyone both ways, over several trips when it is full" 
     // One trip carries at most a train's capacity.
     run(&w, 6);
     try std.testing.expectEqual(2, w.stations[0].waiting.len);
-    try std.testing.expectEqual(6, w.train.riders.len);
+    try std.testing.expectEqual(6, w.trains[0].riders.len);
 
     run(&w, 60);
     try std.testing.expectEqual(10, w.delivered);
     try std.testing.expectEqual(0, w.stations[0].waiting.len);
     try std.testing.expectEqual(0, w.stations[1].waiting.len);
-    try std.testing.expectEqual(0, w.train.riders.len);
+    try std.testing.expectEqual(0, w.trains[0].riders.len);
 }
 
 test "only one line, between two different stations" {
@@ -470,10 +514,10 @@ test "the line grows only from an end, to a station not yet on it" {
     w.disconnect();
     try std.testing.expect(w.connect(1, 2));
     run(&w, 3);
-    const before = w.trainPose().?.pos;
+    const before = w.trainPose(0).?.pos;
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, w.line.?.stopSlice());
-    try std.testing.expect(samePoint(before, w.trainPose().?.pos));
+    try std.testing.expect(samePoint(before, w.trainPose(0).?.pos));
     try std.testing.expect(!w.canConnect(1, 0));
     try std.testing.expect(!w.canConnect(1, 2));
 }
@@ -489,21 +533,70 @@ test "the train stops at a middle station and only takes passengers going its wa
     try std.testing.expect(w.connect(0, 1));
     try std.testing.expect(w.connect(1, 2));
 
-    // Run until the train leaves the middle station for the far end.
-    var steps: usize = 0;
-    while (!(w.train.moving and w.train.stop == 2)) : (steps += 1) {
-        try std.testing.expect(steps < 60 * 30);
-        w.update(1.0 / 60.0);
-    }
-    try std.testing.expectEqual(1, w.delivered);
-    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.train.riders.slice());
-    // The circle passenger waits for the train coming back the other way.
-    try std.testing.expectEqualSlices(Shape, &.{.circle}, w.stations[1].waiting.slice());
+    // The second train starts at Highmoor, so it reaches Millbank first, heading for Pine End:
+    // it takes the circle passenger and leaves the triangle one for the train going the other way.
+    try runUntil(&w, struct {
+        fn done(v: *const World) bool {
+            return v.trains[1].moving and v.trains[1].stop == 0;
+        }
+    }.done);
+    try std.testing.expectEqualSlices(Shape, &.{.circle}, w.trains[1].riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{.triangle}, w.stations[1].waiting.slice());
+
+    // The first train drops the square passenger at Millbank and picks up the triangle one.
+    try runUntil(&w, struct {
+        fn done(v: *const World) bool {
+            return v.trains[0].moving and v.trains[0].stop == 2;
+        }
+    }.done);
+    try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle }, w.trains[0].riders.slice());
+    try std.testing.expectEqual(0, w.stations[1].waiting.len);
 
     run(&w, 40);
     try std.testing.expectEqual(4, w.delivered);
     for (w.stationSlice()) |s| try std.testing.expectEqual(0, s.waiting.len);
-    try std.testing.expectEqual(0, w.train.riders.len);
+    for (w.trainSlice()) |t| try std.testing.expectEqual(0, t.riders.len);
+}
+
+test "a second train joins at the far end when the line reaches three stops" {
+    var w = quietWorld();
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expectEqual(1, w.trainSlice().len);
+    try std.testing.expect(w.connect(1, 2));
+    try std.testing.expectEqual(2, w.trainSlice().len);
+    // It waits at the Highmoor platform, facing back toward Millbank.
+    try std.testing.expectEqual(-1, w.trains[1].dir);
+    try std.testing.expect(length(w.trainPose(1).?.pos - w.stations[2].pos) <= platform_gap + 0.01);
+
+    // Removing the line loses the riders of both trains; a new two-stop line has one train.
+    w.trains[0].riders.push(.square);
+    w.trains[1].riders.push(.circle);
+    w.disconnect();
+    try std.testing.expectEqual(2, w.missed);
+    try std.testing.expectEqual(null, w.trainPose(0));
+    try std.testing.expect(w.connect(2, 1));
+    try std.testing.expectEqual(1, w.trainSlice().len);
+}
+
+test "two trains that start together spread out around the line" {
+    var w = World.init(3);
+    try std.testing.expect(w.connect(0, 1));
+    try std.testing.expect(w.connect(1, 2));
+    w.trains[1] = w.trains[0];
+    run(&w, 240);
+    const line = &w.line.?;
+    const round_trip = 2 * line.route.totalLength();
+    const lead = @mod(World.cyclePosition(line, &w.trains[1]) - World.cyclePosition(line, &w.trains[0]), round_trip);
+    // Evenly spaced trains are half a round trip apart.
+    try std.testing.expect(lead > 0.3 * round_trip and lead < 0.7 * round_trip);
+}
+
+fn runUntil(w: *World, comptime done: fn (*const World) bool) !void {
+    var steps: usize = 0;
+    while (!done(w)) : (steps += 1) {
+        try std.testing.expect(steps < 60 * 60);
+        w.update(1.0 / 60.0);
+    }
 }
 
 test "station selection includes the radius but excludes points just outside" {
@@ -527,9 +620,9 @@ test "boarding takes the oldest matching passenger and preserves the remaining q
     for ([_]Shape{ .triangle, .square, .triangle, .square }) |dest| queue.push(dest);
     try std.testing.expect(w.connect(0, 1));
     w.update(board_interval / 2.0);
-    try std.testing.expectEqual(0, w.train.riders.len);
+    try std.testing.expectEqual(0, w.trains[0].riders.len);
     w.update(board_interval / 2.0);
-    try std.testing.expectEqualSlices(Shape, &.{.square}, w.train.riders.slice());
+    try std.testing.expectEqualSlices(Shape, &.{.square}, w.trains[0].riders.slice());
     try std.testing.expectEqualSlices(Shape, &.{ .triangle, .triangle, .square }, queue.slice());
 }
 
@@ -538,16 +631,16 @@ test "removing a reverse line counts only riders once and leaves the queue for t
     w.stations[1].waiting.push(.circle);
     w.stations[1].waiting.push(.circle);
     try std.testing.expect(w.connect(1, 0));
-    try std.testing.expectEqual(w.stations[1].pos - Vec2{ platform_gap, 0 }, w.trainPose().?.pos);
+    try std.testing.expectEqual(w.stations[1].pos - Vec2{ platform_gap, 0 }, w.trainPose(0).?.pos);
     w.update(board_interval);
     w.disconnect();
     w.disconnect();
-    try std.testing.expectEqual(null, w.trainPose());
+    try std.testing.expectEqual(null, w.trainPose(0));
     try std.testing.expectEqual(1, w.missed);
     try std.testing.expectEqual(1, w.stations[1].waiting.len);
 
     try std.testing.expect(w.connect(0, 1));
-    try std.testing.expectEqual(0, w.train.riders.len);
+    try std.testing.expectEqual(0, w.trains[0].riders.len);
     run(&w, 30);
     try std.testing.expectEqual(1, w.delivered);
     try std.testing.expectEqual(1, w.missed);

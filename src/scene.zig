@@ -242,7 +242,7 @@ pub const Scene = struct {
         }
 
         for (w.stations[0..w.station_count], 0..) |*st, i| s.drawStation(w, st, i, ui);
-        if (w.line != null) s.drawTrain(w);
+        for (0..w.train_count) |k| s.drawTrain(w, k);
         s.drawBars(w, ui);
     }
 
@@ -383,9 +383,9 @@ pub const Scene = struct {
         }
     }
 
-    fn drawTrain(s: *Scene, w: *const sim.World) void {
-        const pose = w.trainPose() orelse return;
-        const t = w.train;
+    fn drawTrain(s: *Scene, w: *const sim.World, index: usize) void {
+        const pose = w.trainPose(index) orelse return;
+        const t = w.trains[index];
         // A moving train faces where it goes; a stopped one the way it leaves next.
         const front = if (t.dir > 0) pose.dir else -pose.dir;
         const across = Vec2{ -front[1], front[0] };
@@ -451,10 +451,15 @@ pub const Scene = struct {
             if (!canStartAt(w, from)) break :blk "Extend T1 from a station at either end";
             break :blk std.mem.print(&buf, "Drag to a station to {s}", .{goal}) catch unreachable;
         } else if (w.line) |line| blk: {
-            const t = w.train;
-            const stop = stationName(line.stops[t.stop]);
-            const verb = if (t.moving) "To" else "Boarding at";
-            break :blk std.mem.print(&buf, "{s} {s} * {d}/{d} aboard", .{ verb, stop, t.riders.len, sim.train_capacity }) catch unreachable;
+            // One part per train, such as "To Millbank 3/6 * Boarding at Highmoor 2/6".
+            var out: std.Io.Writer = .fixed(&buf);
+            for (w.trainSlice(), 0..) |t, k| {
+                const verb = if (t.moving) "To" else "Boarding at";
+                const sep = if (k > 0) " * " else "";
+                out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
+            }
+            if (w.train_count == 1) out.writeAll(" aboard") catch {};
+            break :blk out.buffered();
         } else "Drag between two stations to open the line";
         s.text(status, 160, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
         s.text("Space pause * R restart * Right-click removes line", width - 28, mid - 4, .{ .size = 8, .color = muted, .tracking = 1, .@"align" = .right });
