@@ -7,6 +7,7 @@ const economy = @import("economy.zig");
 const font = @import("font.zig");
 const lighting = @import("light.zig");
 const endpoint = @import("endpoint.zig");
+const network = @import("network.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
@@ -53,6 +54,10 @@ const coral = rgb(0xFF7961);
 const coral_light = rgb(0xFFB4A6);
 pub const amber = rgb(0xFFC659);
 pub const mint = rgb(0x63DFB0);
+// Each line's color, the highlight along its core, and its name on the footer sign.
+const line_colors = [sim.max_services]Color{ coral, rgb(0x59B4FF) };
+const line_lights = [sim.max_services]Color{ coral_light, rgb(0xBFE1FF) };
+const line_names = [sim.max_services][]const u8{ "Timber", "Tide" };
 
 /// Station names, in the order the world creates its stations.
 const station_names = [sim.max_stations][]const u8{
@@ -73,8 +78,7 @@ fn canEndAt(w: *const sim.World, ui: Ui, from: usize, to: usize) bool {
 
 /// Whether a drag from station `i` can build track somewhere.
 fn canStartAt(w: *const sim.World, i: usize) bool {
-    const line = w.services[w.selected].line orelse return true;
-    return !line.has(i) or line.isEnd(i);
+    return network.canStartAt(w, i);
 }
 
 const station_size = 15;
@@ -278,14 +282,19 @@ pub const Scene = struct {
         s.camera = camera;
         s.drawLandscape(w);
 
-        if (w.services[w.selected].line) |line| {
-            // The route glows: wide faint coral, a navy casing, then the bright core.
+        // The other line first, so the selected one stays on top where they cross.
+        for ([_]usize{ 1 - w.selected, w.selected }) |index| {
+            const line = w.services[index].line orelse continue;
             const route = line.route.slice();
-            s.polyline(route, 46, fade(coral, 0.05));
-            s.polyline(route, 30, fade(coral, 0.08));
+            const color = line_colors[index];
+            // Only the selected route glows: wide and faint, a navy casing, then the bright core.
+            if (index == w.selected) {
+                s.polyline(route, 46, fade(color, 0.05));
+                s.polyline(route, 30, fade(color, 0.08));
+            }
             s.polyline(route, 19, background);
-            s.polyline(route, 10, coral);
-            s.polyline(route, 2.5, fade(coral_light, 0.8));
+            s.polyline(route, 10, color);
+            s.polyline(route, 2.5, fade(line_lights[index], 0.8));
         }
 
         if (ui.drag_from) |from| {
@@ -295,7 +304,7 @@ pub const Scene = struct {
             const target = if (ui.hover) |h| (if (h != from) w.stations[h].pos else ui.cursor) else ui.cursor;
             const preview = sim.Route.octilinear(a, target);
             const valid = if (ui.hover) |h| canEndAt(w, ui, from, h) or h == from else ui.move_end or canStartAt(w, from);
-            s.polyline(preview.slice(), 10, if (valid) fade(coral, 0.55) else fade(muted, 0.35));
+            s.polyline(preview.slice(), 10, if (valid) fade(line_colors[w.selected], 0.55) else fade(muted, 0.35));
         }
 
         // Include boards and labels even when their station is just off screen.
@@ -304,7 +313,9 @@ pub const Scene = struct {
             if (@reduce(.Or, @abs(camera.project(st.pos) - map_center) > map_size * splat(0.5) + margin)) continue;
             s.drawStation(w, st, i, ui);
         }
-        for (0..w.services[w.selected].train_count) |k| s.drawTrain(w, k);
+        for (&w.services, line_colors) |*service, color| {
+            for (0..service.train_count) |k| s.drawTrain(service, k, color);
+        }
         s.camera = .{};
         // Keep amounts legible at every zoom, clear of queues and workplace boards.
         for (w.stations[0..w.station_count]) |*st| {
@@ -445,8 +456,8 @@ pub const Scene = struct {
             s.camera.offset = camera.project(st.pos) - st.pos * splat(s.camera.zoom);
         }
         const r: f32 = station_size;
-        const on_line = if (w.services[w.selected].line) |line| line.has(i) else false;
-        // Stations the line does not reach yet pulse outward to invite a drag.
+        const on_line = w.served(i);
+        // Stations no line reaches yet pulse outward to invite a drag.
         if (!on_line and ui.drag_from == null) {
             const phase = @mod(w.elapsed * 0.6 + @as(f32, @floatFromInt(i)) * 0.5, 1);
             s.layer();
@@ -472,6 +483,11 @@ pub const Scene = struct {
             s.disc(st.pos, r + 10, fade(white, 0.12));
         }
 
+        // The station both lines share wears a second ring, like a transfer on a network map.
+        if (network.interchange(w) == i) {
+            s.disc(st.pos, r + 11, white);
+            s.disc(st.pos, r + 8, casing);
+        }
         s.shape(st.shape, st.pos, r + 3.5, casing);
         s.shape(st.shape, st.pos, r, white);
         s.shape(st.shape, st.pos, r * 0.58, casing);
@@ -491,12 +507,14 @@ pub const Scene = struct {
         const name_y = if (overview or st.shape.city()) st.pos[1] + r + 14 else st.pos[1] - 43;
         s.text(name, st.pos[0], name_y, label);
         if (overview) return;
-        if (on_line) {
-            // A line chip after the name, like the T1 sign on the platform.
-            const chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
+        // A chip after the name for each line that stops here, like the signs on the platform.
+        var chip_x = st.pos[0] + textWidth(name, label) / 2 + 24;
+        for (network.labels, line_colors, 0..) |tag, color, index| {
+            if (!network.serves(w, index, i)) continue;
             const chip_y = name_y + 7;
-            s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, coral);
-            s.text("T1", chip_x, chip_y - 4.5, .{ .size = 9, .color = background, .bold = true, .@"align" = .center });
+            s.roundRect(.{ chip_x, chip_y }, .{ 1, 0 }, 14, 9, 4, color);
+            s.text(tag, chip_x, chip_y - 4.5, .{ .size = 9, .color = background, .bold = true, .@"align" = .center });
+            chip_x += 33;
         }
 
         var buf: [64]u8 = undefined;
@@ -595,9 +613,10 @@ pub const Scene = struct {
         }
     }
 
-    fn drawTrain(s: *Scene, w: *const sim.World, index: usize) void {
-        const pose = w.trainPose(index) orelse return;
-        const t = w.services[w.selected].trains[index];
+    fn drawTrain(s: *Scene, service: *const sim.Service, index: usize, color: Color) void {
+        const line = &(service.line orelse return);
+        const t = service.trains[index];
+        const pose = line.route.sample(t.dist);
         // A moving train faces where it goes; a stopped one the way it leaves next.
         const front = if (t.dir > 0) pose.dir else -pose.dir;
         const across = Vec2{ -front[1], front[0] };
@@ -605,7 +624,7 @@ pub const Scene = struct {
         s.roundRect(pose.pos, front, 42, 24, 16, fade(white, 0.06));
         s.roundRect(pose.pos, front, 34.5, 16.5, 8, casing);
         s.roundRect(pose.pos, front, 32, 14, 6.5, white);
-        s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, coral);
+        s.roundRect(pose.pos, front, 29.5, 11.5, 4.5, color);
         s.box(pose.pos + front * splat(23.5), front, 1.8, 9, casing);
         // Riders sit in two rows of three behind the cab, in the shape of where they are going.
         for (t.riders.slice(), 0..) |dest, k| {
@@ -741,15 +760,20 @@ pub const Scene = struct {
         s.box(.{ width / 2, height - bottom_bar / 2 }, .{ 1, 0 }, width / 2 + 40, bottom_bar / 2, panel);
         s.box(.{ width / 2, y }, .{ 1, 0 }, width / 2 + 40, 0.6, rule);
         const mid = y + bottom_bar / 2;
+        const tag = network.labels[w.selected];
+        const other = network.labels[1 - w.selected];
         const built = w.services[w.selected].line != null;
-        s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) coral else border);
-        s.text("T1", 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
-        s.text("Timber", 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
+        const line_color = line_colors[w.selected];
+        s.roundRect(.{ 42, mid }, .{ 1, 0 }, 17, 11, 5, if (built) line_color else border);
+        s.text(tag, 42, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) background else muted, .@"align" = .center });
+        s.text(line_names[w.selected], 72, mid - 5.5, .{ .size = 11, .bold = true, .color = if (built) white else muted, .tracking = 0.8 });
+        // A line opened beside another has to share one station with it.
+        const opening: []const u8 = if (w.services[1 - w.selected].line == null) "Drag between two stations to open the line" else if (w.selected == 0) "Open T1 between a T2 station and one off T2" else "Open T2 between a T1 station and one off T1";
         // One small train per slot: filled for each train running, outlined for each free one.
         for (0..sim.max_trains) |k| {
             const p = Vec2{ 163 + @as(f32, @floatFromInt(k)) * 22, mid };
             s.roundRect(p, .{ 1, 0 }, 9, 5.5, 2.5, if (k < w.services[w.selected].train_count) white else border);
-            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.services[w.selected].train_count) coral else panel);
+            s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.services[w.selected].train_count) line_color else panel);
         }
 
         var status_color = if (built or ui.drag_from != null) white else muted;
@@ -761,11 +785,10 @@ pub const Scene = struct {
                         break :blk std.mem.print(&buf, "New track costs {d} * Need {d} more", .{ cost, cost - w.balance }) catch unreachable;
                     }
                     status_color = mint;
-                    break :blk std.mem.print(&buf, "Release on {s} * T1 ends there for {d}", .{ stationName(h), cost }) catch unreachable;
+                    break :blk std.mem.print(&buf, "Release on {s} * {s} ends there for {d}", .{ stationName(h), tag, cost }) catch unreachable;
                 };
                 break :blk std.mem.print(&buf, "Drag to the station that replaces {s}", .{stationName(from)}) catch unreachable;
             }
-            const goal = if (built) "extend T1" else "open the line";
             if (ui.hover) |h| if (w.canConnect(from, h)) {
                 const cost = w.connectionCost(from, h);
                 const purchase = if (built) "Track" else "Track + train";
@@ -776,8 +799,9 @@ pub const Scene = struct {
                 status_color = mint;
                 break :blk std.mem.print(&buf, "Release on {s} * {s} costs {d}", .{ stationName(h), purchase, cost }) catch unreachable;
             };
-            if (!canStartAt(w, from)) break :blk "Extend T1 from a station at either end";
-            break :blk std.mem.print(&buf, "Drag to a station to {s}", .{goal}) catch unreachable;
+            if (!built) break :blk opening;
+            if (!canStartAt(w, from)) break :blk std.mem.print(&buf, "Extend {s} from a station at either end", .{tag}) catch unreachable;
+            break :blk std.mem.print(&buf, "Drag to a station off {s} and {s} to extend {s}", .{ tag, other, tag }) catch unreachable;
         } else if (ui.rejected_cost) |cost| blk: {
             status_color = amber;
             break :blk std.mem.print(&buf, "Not enough funds * Cost {d}", .{cost}) catch unreachable;
@@ -791,7 +815,7 @@ pub const Scene = struct {
             }
             if (w.services[w.selected].train_count == 1) out.writeAll(" aboard") catch {};
             break :blk out.buffered();
-        } else "Drag between two stations to open the line";
+        } else opening;
         // An open line shows its freight setting under what its trains are doing.
         const setting = built and ui.drag_from == null and ui.rejected_cost == null;
         s.text(status, 232, mid - @as(f32, if (setting) 10 else 4.5), .{ .size = 9, .color = status_color, .tracking = 1.1 });
@@ -809,7 +833,7 @@ pub const Scene = struct {
             s.text(out.buffered(), 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
-        const controls = std.mem.print(&buf, "0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
+        const controls = std.mem.print(&buf, "Tab line * 0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
         s.text(controls, width - 28, mid - 10, hint);
         s.text("Shift-drag moves an end * Right-click removes line", width - 28, mid + 3, hint);
     }

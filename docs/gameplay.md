@@ -6,7 +6,7 @@ Mini Fever draws on Transport Fever's networks and Mini Metro's schematic style.
 
 Each new game generates a landscape from elevation. You might get an inland lake district, a peninsula or a chain of islands. Rivers can join on the way to a lake or the sea, and some regions have no rivers at all. The region always measures 3840 × 2160, regardless of window size, and has 12 cities, one mine and one factory.
 
-The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and extend T1 to nine more towns. A town sends passengers once the line serves it, and only toward town shapes the line reaches. Passengers wait on the small board above each city and get off at the next city matching their shape.
+The starting district has three cities: Pine End, a circle; Millbank, a square; and Highmoor, a triangle. Press **0** to see the full region and reach nine more towns with two lines. A town sends passengers once a line serves it, and only toward town shapes the lines reach. Passengers wait on the small board above each city and get off at the next city matching their shape.
 
 ## Freight and income
 
@@ -24,12 +24,14 @@ Each passenger or worker earns 25 on arrival. Each finished crate earns 100 at a
 
 - Drag empty map space to pan, or hold the middle mouse button and drag anywhere on the map. Scroll the wheel or swipe with two fingers on a trackpad to zoom around the pointer. Press 0 to restore the overhead view without restarting the game.
 - Press the mouse on one station, drag to another, and release to open the T1 Timber line. A train starts at the station you dragged from.
-- Drag from a station at either end of T1 to a station it doesn't reach yet to extend the line. Stations off the line pulse until you connect them.
-- Hold Shift and drag from a station at either end of T1 to a station the line doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims.
-- Press T to add a train to T1, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
+- Press Tab to switch between T1 Timber, in coral, and T2 Tide, in blue. The footer names the selected line, which glows on the map. Dragging, T, F and Backspace act on it.
+- Open T2 by dragging between a station on T1 and a station off it. The two lines share exactly one station, marked with a second ring and both line labels. T2 costs its track plus its first train, like T1. Riders bound for a town shape that only the other line reaches get off at the shared station and wait there for that line's train. If its board is full they stay aboard and try again on the next visit.
+- Drag from a station at either end of the selected line to a station neither line reaches yet to extend it. Stations you can connect pulse.
+- Hold Shift and drag from a station at either end of the selected line to a station it doesn't reach to move that end there. The line is redrawn from the stop before it. You pay for the new track only, and the old leg gives no refund. Riders aboard for a town the line no longer reaches get off at the next stop and give up, and the town left behind slowly dims. With both lines open, a move must keep exactly one shared station.
+- Press T to add a train to the selected line, up to three. A new train waits at whichever platform is furthest from the trains already running. The small train icons in the footer show how many run. At either end of the line a train waits until the one ahead has a fair share of the round trip, which keeps trains from bunching.
 - Each train runs from end to end and stops at every station on the way. It drops off riders bound for that station and picks up waiting passengers headed for a stop further along its way, up to six riders. The others wait for the train coming back. Riders show as shapes on the train.
-- Right-click the line or press Backspace to remove it. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put.
-- Press F to switch the line between waiting for freight and ready only. The footer shows the current setting.
+- Right-click a line to remove it, or press Backspace to remove the selected one. Passengers on board give up and wagon loads are lost. Stock at workplaces stays put. The other line keeps running.
+- Press F to switch the selected line between waiting for freight and ready only. The footer shows the current setting.
 - Space pauses, R starts a new game, and Esc quits.
 - Music starts at 25% on the title screen and continues while paused. In Developer, drag Volume or click Mute music. You can adjust the volume while muted. Without an audio device the game runs silently.
 - Click the arrow next to Developer to collapse or reopen the panel. The FPS counter keeps measuring frames while the game is paused.

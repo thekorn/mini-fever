@@ -6,6 +6,7 @@ const sim = @import("sim.zig");
 const scene = @import("scene.zig");
 const board_view = @import("board.zig");
 const endpoint = @import("endpoint.zig");
+const network = @import("network.zig");
 const frame = @import("frame.zig");
 const Live = @import("live.zig");
 const vk = @import("vk.zig");
@@ -99,6 +100,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const add_train = keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T));
         const fit = keys.update(4, c.glfwGetKey(window, c.GLFW_KEY_0));
         const freight = keys.update(5, c.glfwGetKey(window, c.GLFW_KEY_F));
+        const next_line = keys.update(6, c.glfwGetKey(window, c.GLFW_KEY_TAB));
         if (c.glfwGetKey(window, c.GLFW_KEY_ESCAPE) == c.GLFW_PRESS) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         if (!playing) {
             scroll = 0;
@@ -130,6 +132,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const hover = if (over_map) world.stationAt(cursor, @max(board_view.pick_radius, 16 / camera.zoom)) else null;
 
         // Choose the gesture once, so passing over a station never steals a pan.
+        // The line controls act on one line at a time. Keep it for the length of a drag.
+        if (next_line == .pressed and drag_from == null) world.selected = 1 - world.selected;
         if (over_map and left == .pressed and pan_from == null) {
             drag_from = hover;
             // Shift on a line end moves that end; any other drag extends as before.
@@ -154,9 +158,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
             drag_from = null;
             move_end = false;
         }
-        // Right-click the line, or press Backspace, to remove it.
-        if (right == .pressed and over_map) {
-            if (world.services[world.selected].line) |line| if (line.route.distanceTo(cursor) < 24) world.disconnect();
+        // Right-click a line to remove it, or press Backspace to remove the selected one.
+        if (right == .pressed and over_map and drag_from == null) {
+            if (network.lineAt(&world, cursor, 24)) |index| {
+                world.selected = index;
+                world.disconnect();
+            }
         }
         if (remove == .pressed) world.disconnect();
         if (pause == .pressed) paused = !paused;

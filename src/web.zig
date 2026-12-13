@@ -3,6 +3,7 @@ const sim = @import("sim.zig");
 const scene = @import("scene.zig");
 const board = @import("board.zig");
 const endpoint = @import("endpoint.zig");
+const network = @import("network.zig");
 
 var vertices: [1 << 18]scene.Vertex = undefined;
 var world: sim.World = undefined;
@@ -42,8 +43,9 @@ export fn press(button: u32, shift: bool) void {
             panning = true;
         },
         1 => panning = true,
-        2 => if (world.services[world.selected].line) |line| {
-            if (line.route.distanceTo(ui.cursor) < 24) world.disconnect();
+        2 => if (network.lineAt(&world, ui.cursor, 24)) |index| {
+            world.selected = index;
+            world.disconnect();
         },
         else => {},
     }
@@ -90,6 +92,10 @@ export fn addTrain() void {
     const service = &world.services[world.selected];
     ui.rejected_cost = if (!world.addTrain() and service.line != null and service.train_count < sim.max_trains) sim.train_price else null;
     notice_left = 3;
+}
+
+export fn nextLine() void {
+    if (ui.drag_from == null) world.selected = 1 - world.selected;
 }
 
 export fn toggleFreight() void {
