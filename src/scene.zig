@@ -133,6 +133,7 @@ pub const Ui = struct {
     hover: ?usize,
     drag_from: ?usize,
     paused: bool,
+    rejected_cost: ?u64,
 };
 
 const Align = enum { left, center, right };
@@ -615,7 +616,9 @@ pub const Scene = struct {
         s.disc(mark + Vec2{ 13, 12 }, 6.5, white);
         s.disc(mark + Vec2{ 13, 12 }, 3.5, panel);
         s.text("Rill Bay", 60, 21, .{ .size = 15, .bold = true, .tracking = 0.4 });
-        s.text("Signal board", 60 + textWidth("Rill Bay", .{ .size = 15, .tracking = 0.4 }) + 16, 25, .{ .size = 8, .color = muted, .tracking = 1.6 });
+        s.text("Budget", 310, 11, .{ .size = 7, .color = muted, .tracking = 1.4, .@"align" = .right });
+        const balance = std.mem.print(&buf, "{d}", .{w.balance}) catch unreachable;
+        s.text(balance, 310, 24, .{ .size = 19, .bold = true, .color = mint, .tracking = 1, .@"align" = .right });
 
         var total: u32 = 0;
         for (w.stations[0..w.station_count]) |st| total += st.goods_received;
@@ -655,13 +658,24 @@ pub const Scene = struct {
             s.roundRect(p, .{ 1, 0 }, 7.5, 4, 1.5, if (k < w.train_count) coral else panel);
         }
 
+        var status_color = if (built or ui.drag_from != null) white else muted;
         const status: []const u8 = if (ui.drag_from) |from| blk: {
             const goal = if (built) "extend T1" else "open the line";
             if (ui.hover) |h| if (w.canConnect(from, h)) {
-                break :blk std.mem.print(&buf, "Release on {s} to {s}", .{ stationName(h), goal }) catch unreachable;
+                const cost = w.connectionCost(from, h);
+                const purchase = if (built) "Track" else "Track + train";
+                if (cost > w.balance) {
+                    status_color = amber;
+                    break :blk std.mem.print(&buf, "{s} costs {d} * Need {d} more", .{ purchase, cost, cost - w.balance }) catch unreachable;
+                }
+                status_color = mint;
+                break :blk std.mem.print(&buf, "Release on {s} * {s} costs {d}", .{ stationName(h), purchase, cost }) catch unreachable;
             };
             if (!canStartAt(w, from)) break :blk "Extend T1 from a station at either end";
             break :blk std.mem.print(&buf, "Drag to a station to {s}", .{goal}) catch unreachable;
+        } else if (ui.rejected_cost) |cost| blk: {
+            status_color = amber;
+            break :blk std.mem.print(&buf, "Not enough funds * Cost {d}", .{cost}) catch unreachable;
         } else if (w.line) |line| blk: {
             // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
@@ -673,9 +687,10 @@ pub const Scene = struct {
             if (w.train_count == 1) out.writeAll(" aboard") catch {};
             break :blk out.buffered();
         } else "Drag between two stations to open the line";
-        s.text(status, 232, mid - 4.5, .{ .size = 9, .color = if (built or ui.drag_from != null) white else muted, .tracking = 1.1 });
+        s.text(status, 232, mid - 4.5, .{ .size = 9, .color = status_color, .tracking = 1.1 });
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
-        s.text("0 fit map * T add train * Space pause * R restart", width - 28, mid - 10, hint);
+        const controls = std.mem.print(&buf, "0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
+        s.text(controls, width - 28, mid - 10, hint);
         s.text("Right-click or Backspace removes line", width - 28, mid + 3, hint);
     }
 };

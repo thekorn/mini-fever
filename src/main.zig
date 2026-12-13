@@ -35,6 +35,8 @@ pub fn main() !void {
     var camera = scene.Camera{};
     var pan_from: ?sim.Vec2 = null;
     var drag_from: ?usize = null;
+    var rejected_cost: ?u64 = null;
+    var notice_until: f64 = 0;
     var paused = false;
     var buttons = Edges{};
     var keys = Edges{};
@@ -49,7 +51,12 @@ pub fn main() !void {
 
         const board = boardInput(window);
         const pointer = board.pointer;
-        const captured = c.panelFrame(board.header_bottom);
+        var add_budget = false;
+        const captured = c.panelFrame(board.header_bottom, &add_budget);
+        if (add_budget) world.addBudget();
+        if (rejected_cost) |cost| {
+            if (now >= notice_until or world.balance >= cost) rejected_cost = null;
+        }
         const over_map = !captured and scene.overMap(pointer);
         const left = buttons.update(0, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_LEFT));
         const middle = buttons.update(2, c.glfwGetMouseButton(window, c.GLFW_MOUSE_BUTTON_MIDDLE));
@@ -69,7 +76,10 @@ pub fn main() !void {
         if (pan_from != null) pan_from = if (buttons.down[2] or (buttons.down[0] and drag_from == null)) pointer else null;
         if (left == .released) {
             if (drag_from) |a| if (hover) |b| {
-                _ = world.connect(a, b);
+                if (!world.connect(a, b) and world.canConnect(a, b)) {
+                    rejected_cost = world.connectionCost(a, b);
+                    notice_until = now + 3;
+                } else rejected_cost = null;
             };
             drag_from = null;
         }
@@ -79,9 +89,15 @@ pub fn main() !void {
         }
         if (keys.update(0, c.glfwGetKey(window, c.GLFW_KEY_BACKSPACE)) == .pressed) world.disconnect();
         if (keys.update(1, c.glfwGetKey(window, c.GLFW_KEY_SPACE)) == .pressed) paused = !paused;
-        if (keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T)) == .pressed) _ = world.addTrain();
+        if (keys.update(3, c.glfwGetKey(window, c.GLFW_KEY_T)) == .pressed) {
+            if (!world.addTrain() and world.line != null and world.train_count < sim.max_trains) {
+                rejected_cost = sim.train_price;
+                notice_until = now + 3;
+            } else rejected_cost = null;
+        }
         if (keys.update(2, c.glfwGetKey(window, c.GLFW_KEY_R)) == .pressed) {
             world = sim.World.init(c.glfwGetTimerValue());
+            rejected_cost = null;
             drag_from = null;
             camera = .{};
             pan_from = null;
@@ -99,7 +115,7 @@ pub fn main() !void {
             c.glfwSetWindowTitle(window, &title);
         }
 
-        drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused }, camera);
+        drawing.drawWorld(&world, .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost }, camera);
         try renderer.draw(drawing.items(), scene.board_size, scene.background);
     }
 }

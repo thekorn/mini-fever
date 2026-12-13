@@ -8,7 +8,7 @@ extern "C" {
 bool panelInit(GLFWwindow *window, VkInstance instance, VkPhysicalDevice physical, VkDevice device,
                uint32_t family, VkQueue queue, uint32_t frames, VkFormat color, VkFormat depth,
                VkSampleCountFlagBits samples);
-bool panelFrame(float headerBottom);
+bool panelFrame(float headerBottom, bool *addBudget);
 void panelDraw(VkCommandBuffer cmd);
 void panelShutdown(void);
 #ifdef __cplusplus

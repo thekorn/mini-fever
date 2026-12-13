@@ -42,16 +42,19 @@ bool panelInit(GLFWwindow *window, VkInstance instance, VkPhysicalDevice physica
     return ImGui_ImplVulkan_Init(&info);
 }
 
-bool panelFrame(float headerBottom) {
+bool panelFrame(float headerBottom, bool *addBudget) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     const auto &io = ImGui::GetIO();
     ImGui::SetNextWindowPos({io.DisplaySize.x - 14, headerBottom + 8}, ImGuiCond_Always, {1, 0});
-    ImGui::SetNextWindowSize({120, 0});
+    ImGui::SetNextWindowSize({244, 0});
     if (ImGui::Begin("Developer", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
         // ImGui averages frame times from the GLFW clock, including while paused.
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImColor(114, 230, 198), "%.1f FPS", io.Framerate);
+        ImGui::SameLine(108);
+        *addBudget = ImGui::Button("Budget +1000");
     }
     ImGui::End();
     ImGui::Render();
