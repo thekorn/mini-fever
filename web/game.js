@@ -76,7 +76,7 @@ function play(game, draw) {
         if (!event.isPrimary) return;
         canvas.setPointerCapture(event.pointerId);
         move(event);
-        game.press(event.button);
+        game.press(event.button, event.shiftKey);
     };
     canvas.onpointermove = event => { if (event.isPrimary) move(event); };
     canvas.onpointerup = event => {

@@ -6,6 +6,7 @@ const terrain = @import("terrain.zig");
 const economy = @import("economy.zig");
 const font = @import("font.zig");
 const lighting = @import("light.zig");
+const endpoint = @import("endpoint.zig");
 const Vec2 = sim.Vec2;
 const splat = sim.splat;
 
@@ -62,6 +63,12 @@ const station_names = [sim.max_stations][]const u8{
 
 fn stationName(i: usize) []const u8 {
     return if (i < station_names.len) station_names[i] else "";
+}
+
+/// Whether releasing the current drag on station `to` builds track.
+fn canEndAt(w: *const sim.World, ui: Ui, from: usize, to: usize) bool {
+    if (ui.move_end) return endpoint.cost(w, &w.services[w.selected], from, to) != null;
+    return w.canConnect(from, to);
 }
 
 /// Whether a drag from station `i` can build track somewhere.
@@ -244,10 +251,12 @@ pub const Scene = struct {
         }
 
         if (ui.drag_from) |from| {
-            const a = w.stations[from].pos;
+            // A moved end is redrawn from the stop before it.
+            const origin = if (ui.move_end) endpoint.anchor(&w.services[w.selected], from) orelse from else from;
+            const a = w.stations[origin].pos;
             const target = if (ui.hover) |h| (if (h != from) w.stations[h].pos else ui.cursor) else ui.cursor;
             const preview = sim.Route.octilinear(a, target);
-            const valid = if (ui.hover) |h| w.canConnect(from, h) or h == from else canStartAt(w, from);
+            const valid = if (ui.hover) |h| canEndAt(w, ui, from, h) or h == from else ui.move_end or canStartAt(w, from);
             s.polyline(preview.slice(), 10, if (valid) fade(coral, 0.55) else fade(muted, 0.35));
         }
 
@@ -418,7 +427,7 @@ pub const Scene = struct {
         }
         const fill = @as(f32, @floatFromInt(st.waiting.len)) / sim.station_capacity;
         if (fill > 0.5) s.disc(st.pos, r + 6 + 34 * (fill - 0.5), fade(coral, 0.16));
-        const target = if (ui.drag_from) |from| w.canConnect(from, i) else canStartAt(w, i);
+        const target = if (ui.drag_from) |from| canEndAt(w, ui, from, i) else canStartAt(w, i);
         const highlighted = ui.drag_from == i or (ui.hover == i and target);
         if (highlighted) {
             s.disc(st.pos, r + 17, fade(white, 0.08));
@@ -636,6 +645,17 @@ pub const Scene = struct {
 
         var status_color = if (built or ui.drag_from != null) white else muted;
         const status: []const u8 = if (ui.drag_from) |from| blk: {
+            if (ui.move_end) {
+                if (ui.hover) |h| if (endpoint.cost(w, &w.services[w.selected], from, h)) |cost| {
+                    if (cost > w.balance) {
+                        status_color = amber;
+                        break :blk std.mem.print(&buf, "New track costs {d} * Need {d} more", .{ cost, cost - w.balance }) catch unreachable;
+                    }
+                    status_color = mint;
+                    break :blk std.mem.print(&buf, "Release on {s} * T1 ends there for {d}", .{ stationName(h), cost }) catch unreachable;
+                };
+                break :blk std.mem.print(&buf, "Drag to the station that replaces {s}", .{stationName(from)}) catch unreachable;
+            }
             const goal = if (built) "extend T1" else "open the line";
             if (ui.hover) |h| if (w.canConnect(from, h)) {
                 const cost = w.connectionCost(from, h);
@@ -656,7 +676,7 @@ pub const Scene = struct {
             // One part per train, such as "To Millbank 3/6 * At Highmoor 2/6".
             var out: std.Io.Writer = .fixed(&buf);
             for (w.trainSlice(), 0..) |t, k| {
-                const verb = if (t.moving) "To" else if (t.holding_for != null) "Holding at" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
+                const verb = if (t.moving) "To" else if (w.services[w.selected].train_count == 1) "Boarding at" else "At";
                 const sep = if (k > 0) " * " else "";
                 out.print("{s}{s} {s} {d}/{d}", .{ sep, verb, stationName(line.stops[t.stop]), t.riders.len, sim.train_capacity }) catch {};
             }
@@ -667,12 +687,21 @@ pub const Scene = struct {
         const setting = built and ui.drag_from == null and ui.rejected_cost == null;
         s.text(status, 232, mid - @as(f32, if (setting) 10 else 4.5), .{ .size = 9, .color = status_color, .tracking = 1.1 });
         if (setting) {
-            const policy = std.mem.print(&buf, "F freight * {s}", .{w.services[w.selected].freight.label()}) catch unreachable;
-            s.text(policy, 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
+            const service = &w.services[w.selected];
+            var out: std.Io.Writer = .fixed(&buf);
+            out.print("F freight * {s}", .{service.freight.label()}) catch {};
+            var holding: usize = 0;
+            for (service.trainSlice()) |t| {
+                if (t.holding_for == null) continue;
+                holding += 1;
+                if (holding == 1) out.print(" * Holding at {s}", .{stationName(service.line.?.stops[t.stop])}) catch {};
+            }
+            if (holding > 1) out.print(" + {d} more", .{holding - 1}) catch {};
+            s.text(out.buffered(), 232, mid + 4, .{ .size = 7, .color = muted, .tracking = 1 });
         }
         const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
         const controls = std.mem.print(&buf, "0 fit map * T add train {d} * Space pause * R restart", .{sim.train_price}) catch unreachable;
         s.text(controls, width - 28, mid - 10, hint);
-        s.text("Right-click or Backspace removes line", width - 28, mid + 3, hint);
+        s.text("Shift-drag moves an end * Right-click removes line", width - 28, mid + 3, hint);
     }
 };

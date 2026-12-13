@@ -654,6 +654,9 @@ pub const World = struct {
                 w.delivered += 1;
                 here.light.arrive();
                 w.earn(here, fare);
+            } else if (t.riders.takeAny(w.reach(line.stops[t.stop]).complement().differenceWith(.initOne(here.shape))) != null) {
+                // Their town left the line while they rode, so they get off and give up.
+                w.missed += 1;
             } else if (w.transfer(t, here, ahead, s.freight)) {
                 continue;
             } else if (t.riders.full()) {

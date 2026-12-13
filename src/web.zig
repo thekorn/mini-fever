@@ -2,6 +2,7 @@
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
 const board = @import("board.zig");
+const endpoint = @import("endpoint.zig");
 
 var vertices: [1 << 18]scene.Vertex = undefined;
 var world: sim.World = undefined;
@@ -31,11 +32,12 @@ export fn move(x: f32, y: f32) void {
     pick();
 }
 
-export fn press(button: u32) void {
+export fn press(button: u32, shift: bool) void {
     if (!scene.overMap(pointer)) return;
     switch (button) {
         0 => if (ui.hover) |station| {
             ui.drag_from = station;
+            ui.move_end = shift and endpoint.anchor(&world.services[world.selected], station) != null;
         } else {
             panning = true;
         },
@@ -50,13 +52,20 @@ export fn press(button: u32) void {
 export fn cancel() void {
     panning = false;
     ui.drag_from = null;
+    ui.move_end = false;
 }
 
 export fn release() void {
     defer cancel();
     const from = ui.drag_from orelse return;
     const to = ui.hover orelse return;
-    ui.rejected_cost = if (!world.connect(from, to) and world.canConnect(from, to)) world.connectionCost(from, to) else null;
+    const service = &world.services[world.selected];
+    if (ui.move_end) {
+        const cost = endpoint.cost(&world, service, from, to) orelse return;
+        ui.rejected_cost = if (endpoint.move(&world, service, from, to)) null else cost;
+    } else {
+        ui.rejected_cost = if (!world.connect(from, to) and world.canConnect(from, to)) world.connectionCost(from, to) else null;
+    }
     notice_left = 3;
 }
 

@@ -320,6 +320,25 @@ test "a rider whose town left the line gives up their place to a new one" {
     try std.testing.expectEqual(sim.station_capacity - arrived, std.mem.countScalar(Shape, w.stations[0].waiting.slice(), .triangle));
 }
 
+test "riders bound for a town cut off by a moved line end get off and give up" {
+    const endpoint = @import("endpoint.zig");
+    var w = quietWorld();
+    w.balance = 5000;
+    try std.testing.expect(w.connect(0, 1) and w.connect(1, 2));
+    const s = &w.services[0];
+    s.trains[0].riders.push(.triangle);
+    s.trains[0].riders.push(.square);
+    s.trains[0].riders.push(.triangle);
+    // Station 5 is a square town, so no triangle remains on the line.
+    try std.testing.expect(endpoint.move(&w, s, 2, 5));
+    run(&w, 2);
+    try std.testing.expectEqual(2, w.missed);
+    try std.testing.expectEqualSlices(Shape, &.{.square}, s.trains[0].riders.slice());
+    run(&w, 30);
+    try std.testing.expectEqual(1, w.delivered);
+    try std.testing.expectEqual(2, w.missed);
+}
+
 test "the line grows only from an end, to a station not yet on it" {
     var w = quietWorld();
     w.balance = 3000;

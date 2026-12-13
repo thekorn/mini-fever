@@ -5,6 +5,7 @@ const c = @import("c");
 const sim = @import("sim.zig");
 const scene = @import("scene.zig");
 const board_view = @import("board.zig");
+const endpoint = @import("endpoint.zig");
 const frame = @import("frame.zig");
 const Live = @import("live.zig");
 const vk = @import("vk.zig");
@@ -65,6 +66,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var camera = scene.Camera{};
     var pan_from: ?sim.Vec2 = null;
     var drag_from: ?usize = null;
+    var move_end = false;
     var rejected_cost: ?u64 = null;
     var notice_until: f64 = 0;
     var paused = false;
@@ -119,17 +121,29 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const hover = if (over_map) world.stationAt(cursor, @max(board_view.pick_radius, 16 / camera.zoom)) else null;
 
         // Choose the gesture once, so passing over a station never steals a pan.
-        if (over_map and left == .pressed and pan_from == null) drag_from = hover;
+        if (over_map and left == .pressed and pan_from == null) {
+            drag_from = hover;
+            // Shift on a line end moves that end; any other drag extends as before.
+            const shift = c.glfwGetKey(window, c.GLFW_KEY_LEFT_SHIFT) == c.GLFW_PRESS or c.glfwGetKey(window, c.GLFW_KEY_RIGHT_SHIFT) == c.GLFW_PRESS;
+            move_end = if (hover) |from| shift and endpoint.anchor(&world.services[world.selected], from) != null else false;
+        }
         if (over_map and (middle == .pressed or (left == .pressed and hover == null))) pan_from = pointer;
         if (pan_from != null) pan_from = if (buttons.down[2] or (buttons.down[0] and drag_from == null)) pointer else null;
         if (left == .released) {
             if (drag_from) |a| if (hover) |b| {
-                if (!world.connect(a, b) and world.canConnect(a, b)) {
+                const service = &world.services[world.selected];
+                if (move_end) {
+                    if (endpoint.cost(&world, service, a, b)) |cost| {
+                        rejected_cost = if (endpoint.move(&world, service, a, b)) null else cost;
+                        notice_until = now + 3;
+                    }
+                } else if (!world.connect(a, b) and world.canConnect(a, b)) {
                     rejected_cost = world.connectionCost(a, b);
                     notice_until = now + 3;
                 } else rejected_cost = null;
             };
             drag_from = null;
+            move_end = false;
         }
         // Right-click the line, or press Backspace, to remove it.
         if (right == .pressed and over_map) {
@@ -148,6 +162,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             world = sim.World.init(c.glfwGetTimerValue());
             rejected_cost = null;
             drag_from = null;
+            move_end = false;
             camera = .{};
             pan_from = null;
         }
@@ -167,7 +182,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         var view = frame.Frame{
             .world = &world,
             .camera = camera,
-            .ui = .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost },
+            .ui = .{ .cursor = cursor, .hover = hover, .drag_from = drag_from, .paused = paused, .rejected_cost = rejected_cost, .move_end = move_end },
             .vertices = &vertex_storage,
         };
         const count = live.draw(&view);
