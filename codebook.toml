@@ -64,6 +64,7 @@ words = [
   "unproject",
   "vulkaninfo",
   "westport",
+  "xdg",
   "zcov",
   "zlinter",
   "zls",

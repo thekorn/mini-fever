@@ -6,24 +6,14 @@ on:
 
 jobs:
   devenv-test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, thekorn-server]
     steps:
       - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'devenv.lock', 'devenv.yaml', 'devenv.nix', 'nix/**/*.nix') }}
-      - uses: cachix/cachix-action@v18
-        with:
-          name: devenv
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cache/zig
-            .zig-cache
-            zig-pkg
-          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'build.zig', 'build.zig.zon') }}
       - name: Run devenv test
+        # The VM keeps its Nix store but clears HOME and the checkout between jobs.
+        env:
+          XDG_CACHE_HOME: /var/cache/ci/mini-fever/cache
+          ZIG_LOCAL_CACHE_DIR: /var/cache/ci/mini-fever/zig-local
         run: nix run --inputs-from . nixpkgs#devenv -- test
 
   # thekorn-mini is the self-hosted Mac from thekorn/nix-config. Nix is
