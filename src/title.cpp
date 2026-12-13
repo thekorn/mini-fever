@@ -87,21 +87,29 @@ struct Poster {
         box(-edge, 540, edge * 2, 3, IM_COL32(124, 171, 190, 255));
         box(-edge, 548, edge * 2, 3, steel);
 
-        float nose = fmodf(time * 72 + edge + 162, edge * 2 + 615) - edge;
+        constexpr float cabWidth = 46;
+        const float nose = fmodf(time * 72 + edge + 162, edge * 2 + 615 + cabWidth) - edge;
+        const float cab = nose - cabWidth;
         for (int i = 0; i < 5; ++i) {
-            float x = nose - 115 - i * 120;
-            box(x, 502, 115, 32, i ? white : coral, 6);
+            float x = cab - 115 - i * 120;
+            draw->AddRectFilled(point(x, 502), point(x + 115, 534), i ? white : coral, 6 * scale,
+                                i ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersLeft);
             box(x, 509, 115, 15, ink);
             for (int j = 0; j < 8; ++j) box(x + 5 + j * 13.5f, 512, 10, 9, light, 2);
             box(x, 527, 115, 5, coral);
             box(x - 5, 533, 120, 4, ink);
             for (int j : {11, 23, 91, 103}) dot(x + j, 536, 4, ink);
         }
-        box(nose - 60, 497, 50, 36, coral, 5);
-        draw->AddTriangleFilled(point(nose - 14, 497), point(nose + 4, 533), point(nose - 14, 533), coral);
-        box(nose - 47, 502, 34, 14, ink, 3);
-        box(nose - 30, 504, 14, 10, light, 2);
-        box(nose - 60, 523, 54, 4, white);
+        draw->PathLineTo(point(cab, 502));
+        draw->PathLineTo(point(cab + 14, 502));
+        draw->PathBezierQuadraticCurveTo(point(cab + 24, 502), point(cab + 32, 510));
+        draw->PathLineTo(point(nose + 2, 526));
+        draw->PathBezierQuadraticCurveTo(point(nose + 7, 534), point(nose - 2, 534));
+        draw->PathLineTo(point(cab, 534));
+        draw->PathFillConvex(coral);
+        draw->AddQuadFilled(point(cab, 509), point(cab + 24, 509), point(cab + 39, 524), point(cab, 524), ink);
+        draw->AddQuadFilled(point(cab + 6, 512), point(cab + 22, 512), point(cab + 31, 521), point(cab + 6, 521), light);
+        box(cab, 524, cabWidth, 3, white);
         draw->AddRectFilledMultiColor(point(nose, 517), point(nose + 135, 539), IM_COL32(255, 209, 126, 110), 0, 0, IM_COL32(255, 209, 126, 110));
         dot(nose, 526, 5, light);
         dot(nose, 526, 3, white);
