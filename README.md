@@ -26,4 +26,4 @@ zig build run
 
 The [MIT License](LICENSE) covers all material in this repository owned by Markus Korn, including code, documentation, artwork, and music.
 
-Third-party material remains subject to its own terms. See the [skill notices](.agents/skills/NOTICE.md).
+Third-party material remains subject to its own terms. The native UI uses [Atkinson Hyperlegible](https://fonts.google.com/specimen/Atkinson+Hyperlegible) by the Braille Institute of America under the [SIL Open Font License](assets/OFL.txt). See also the [skill notices](.agents/skills/NOTICE.md).

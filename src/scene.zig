@@ -7,6 +7,8 @@ const Terrain = @import("Terrain.zig");
 const Town = @import("Town.zig");
 const Economy = @import("Economy.zig");
 const font = @import("font.zig");
+const atlas = @import("atlas.zig");
+const Layer = @import("Layer.zig");
 const Light = @import("Light.zig");
 const endpoint = @import("endpoint.zig");
 const network = @import("network.zig");
@@ -206,14 +208,6 @@ const TextStyle = struct {
     halo: bool = false,
 };
 
-/// The small label above a figure on the header.
-const caption_style: TextStyle = .{
-    .size = 7,
-    .color = muted,
-    .tracking = 1.4,
-    .@"align" = .right,
-};
-
 /// A message on the footer and the color that says whether the player can go ahead.
 const Status = struct {
     text: []const u8,
@@ -222,6 +216,8 @@ const Status = struct {
 
 pub const Scene = struct {
     vertices: []Vertex,
+    /// The browser only consumes flat triangles and keeps the stroke font.
+    lettering: ?*Layer = null,
     camera: Camera = .{},
     len: usize = 0,
     /// Depth of the current shape; each shape is drawn slightly closer than the last.
@@ -411,12 +407,62 @@ pub const Scene = struct {
         }
     }
 
-    fn textWidth(str: []const u8, style: TextStyle) f32 {
+    fn run(batch: *Layer, str: []const u8, style: TextStyle) Layer.Text {
+        return .{
+            .face = &batch.data.faces[@intFromBool(style.bold)],
+            .bytes = str,
+            .scale = style.size / atlas.cap_height,
+            .tracking = style.tracking,
+        };
+    }
+
+    pub fn textWidth(s: *const Scene, str: []const u8, style: TextStyle) f32 {
+        if (s.lettering) |batch| return run(batch, str, style).layout(null);
         return font.measure(str, style.tracking) * style.size / font.cap_height;
     }
 
-    /// Draws `text` in capitals with its cap line at `top`; `x` is the left, center, or right edge.
+    pub fn icon(s: *Scene, id: atlas.Icon, center: Vec2, side: f32, color: Color) void {
+        const batch = s.lettering.?;
+        const region = batch.data.icons[@backingInt(id)];
+        s.layer();
+        batch.quad(region, .{
+            .origin = s.camera.project(center - splat(side / 2)),
+            .scale = side * s.camera.zoom / @as(f32, @floatFromInt(region.w)),
+            .z = s.z,
+            .color = color,
+        });
+    }
+
+    /// The cap line is at `top`; `x` is the left, center, or right edge.
     pub fn text(s: *Scene, str: []const u8, x: f32, top: f32, style: TextStyle) void {
+        if (s.lettering) |batch| {
+            var line = run(batch, str, style);
+            const left = switch (style.@"align") {
+                .left => x,
+                .center => x - line.layout(null) / 2,
+                .right => x - line.layout(null),
+            };
+            const origin = s.camera.project(.{ left, top });
+            line.scale *= s.camera.zoom;
+            s.layer();
+            if (style.halo) {
+                _ = line.layout(.{
+                    .layer = batch,
+                    .origin = origin,
+                    .z = s.z,
+                    .color = fade(background, style.color[3]),
+                    .halo = true,
+                });
+            }
+            _ = line.layout(.{
+                .layer = batch,
+                .origin = origin,
+                .z = s.z,
+                .color = style.color,
+                .halo = false,
+            });
+            return;
+        }
         if (style.halo) {
             var under = style;
             under.halo = false;
@@ -432,8 +478,8 @@ pub const Scene = struct {
         const width = style.size * (if (style.bold) @as(f32, 0.19) else 0.13) * widen;
         var pen = switch (style.@"align") {
             .left => x,
-            .center => x - textWidth(str, style) / 2,
-            .right => x - textWidth(str, style),
+            .center => x - font.measure(str, style.tracking) * scale / 2,
+            .right => x - font.measure(str, style.tracking) * scale,
         };
         for (str) |char| {
             const glyph = font.glyph(char);
@@ -451,6 +497,7 @@ pub const Scene = struct {
     /// Draws the map in world space under `camera`, then the amounts and bars in board space.
     pub fn drawWorld(s: *Scene, w: *const sim.World, ui: Ui, camera: Camera) void {
         s.len = 0;
+        if (s.lettering) |batch| batch.len = 0;
         s.z = 1;
         s.camera = camera;
         s.drawLandscape(w);
@@ -645,13 +692,13 @@ pub const Scene = struct {
         }
         const overview = s.camera.zoom < 0.75;
         if (w.terrain.sound) |sound| {
-            s.text("Rill Sound", sound[0], sound[1], .{
+            s.strokeText("Rill Sound", sound[0], sound[1], .{
                 .size = if (overview) 29 else 9,
                 .color = water_text,
                 .tracking = if (overview) 10 else 3.2,
                 .@"align" = .center,
                 .bold = true,
-            });
+            }, 1);
         }
     }
 
@@ -669,7 +716,7 @@ pub const Scene = struct {
 
         const name = stationName(i);
         const label: TextStyle = .{
-            .size = if (overview) 9 else 14,
+            .size = if (!overview) 14 else if (s.lettering != null) 11 else 9,
             .bold = true,
             .tracking = 0.9,
             .@"align" = .center,
@@ -681,7 +728,7 @@ pub const Scene = struct {
             st.pos[1] - 43;
         s.text(name, st.pos[0], name_y, label);
         if (overview) return;
-        const chips_left = st.pos[0] + textWidth(name, label) / 2 + 24;
+        const chips_left = st.pos[0] + s.textWidth(name, label) / 2 + 24;
         s.drawLineChips(w, i, .{ chips_left, name_y + 7 });
         if (st.shape.city()) {
             s.drawGoodsReceived(st);
@@ -764,7 +811,7 @@ pub const Scene = struct {
         for (network.labels, line_colors, 0..) |tag, color, index| {
             if (!network.serves(w, index, i)) continue;
             s.roundRect(chip, .{ 1, 0 }, 14, 9, 4, color);
-            s.text(tag, chip[0], chip[1] - 4.5, chip_style);
+            s.strokeText(tag, chip[0], chip[1] - 4.5, chip_style, 1);
             chip[0] += 33;
         }
     }
@@ -830,7 +877,7 @@ pub const Scene = struct {
         const action = if (mine) "Mining" else "Making goods";
         const style: TextStyle = .{ .size = 9, .bold = true, .color = color };
         const left = x - half + 14;
-        const start = left + textWidth(action, style) + 12;
+        const start = left + s.textWidth(action, style) + 12;
         const width = x + half - 46 - start;
         s.text(action, left, y + 36, style);
         s.text(remaining, x + half - 34, y + 36, style);
@@ -856,7 +903,7 @@ pub const Scene = struct {
         var buffer: [message_len_max]u8 = undefined;
         const city = print(&buffer, "Workers out  /  {d} goods in", .{st.goods_received});
         s.text(city, st.pos[0], st.pos[1] + 56, .{
-            .size = 8,
+            .size = if (s.lettering != null) 9 else 8,
             .color = if (st.goods_received > 0) mint else muted,
             .@"align" = .center,
             .halo = true,
@@ -1069,12 +1116,28 @@ pub const Scene = struct {
         s.drawScore(w);
     }
 
+    // Lowercase letters need a taller cap line than our all-caps signs at small sizes.
+    fn caption(s: *const Scene) TextStyle {
+        return .{
+            .size = if (s.lettering != null) 9 else 7,
+            .color = muted,
+            .tracking = 1.4,
+            .@"align" = .right,
+        };
+    }
+
+    fn drawCaption(s: *Scene, label: []const u8, right: f32) void {
+        const style = s.caption();
+        s.text(label, right, 18 - style.size, style);
+    }
+
     fn drawBudget(s: *Scene, balance: u64) void {
         var buffer: [figure_len_max]u8 = undefined;
         const figure = print(&buffer, "{d}", .{balance});
         // A long balance shrinks to stay within 100 units, clear of the cargo legend.
-        const figure_size = @min(19, 100 * font.cap_height / font.measure(figure, 1));
-        s.text("Budget", 310, 11, caption_style);
+        const unit = s.textWidth(figure, .{ .size = 1, .bold = true, .tracking = 1 });
+        const figure_size = @min(19, 100 / unit);
+        s.drawCaption("Budget", 310);
         s.text(figure, 310, 24, .{
             .size = figure_size,
             .bold = true,
@@ -1092,7 +1155,10 @@ pub const Scene = struct {
         const goods = print(&buffer, "Goods in cities  {d}", .{goods_total});
         const loads = [_]Economy.Load{ .miner, .ore, .goods };
         const titles = [_][]const u8{ "Worker", "Ore", goods };
-        const lefts = [_]f32{ 395, 501, 580 };
+        const lefts = if (s.lettering != null)
+            [_]f32{ 367, 459, 530 }
+        else
+            [_]f32{ 395, 501, 580 };
         for (loads, titles, lefts) |load, title, x| {
             s.loadIcon(load, .{ x, 28 });
             const color = if (load == .goods) mint else white;
@@ -1106,16 +1172,19 @@ pub const Scene = struct {
         const minutes = clockMinutes(elapsed);
         var buffer: ["00:00".len]u8 = undefined;
         const clock = print(&buffer, "{d:0>2}:{d:0>2}", .{ minutes / 60, minutes % 60 });
-        s.disc(.{ 902, 28 }, 4.5, if (paused) amber else mint);
+        const x: f32 = if (s.lettering != null) 826 else 914;
+        s.disc(.{ x - 12, 28 }, 4.5, if (paused) amber else mint);
         const clock_style: TextStyle = .{ .size = 12, .bold = true, .tracking = 0.8 };
-        s.text(clock, 914, 22, clock_style);
+        s.text(clock, x, 22, clock_style);
         if (paused) {
-            const paused_x = 914 + textWidth(clock, clock_style) + 12;
+            const native = s.lettering != null;
+            const paused_x = if (native) x - 28 else x + s.textWidth(clock, clock_style) + 12;
             const paused_style: TextStyle = .{
                 .size = 10,
                 .color = amber,
                 .bold = true,
                 .tracking = 1.2,
+                .@"align" = if (native) .right else .left,
             };
             s.text("Paused", paused_x, 23, paused_style);
         }
@@ -1130,14 +1199,17 @@ pub const Scene = struct {
         const levels = print(&levels_buffer, "{d}", .{levels_total});
         var levels_style = tally;
         levels_style.color = amber;
-        s.text("Town levels", 1130, 11, caption_style);
+        s.drawCaption("Town levels", 1130);
         s.text(levels, 1130, 24, levels_style);
 
         var missed_buffer: [figure_len_max]u8 = undefined;
         const missed = print(&missed_buffer, "{d}", .{w.missed});
         var missed_style = tally;
         missed_style.color = if (w.missed > 0) amber else muted;
-        s.text("Gave up", 1250, 11, caption_style);
+        if (s.lettering != null) {
+            missed_style.size *= @min(1, 100 / s.textWidth(missed, tally));
+        }
+        s.drawCaption("Gave up", 1250);
         s.text(missed, 1250, 24, missed_style);
     }
 
@@ -1191,20 +1263,25 @@ pub const Scene = struct {
         const status = lineStatus(w, ui, &status_buffer);
         const running = w.services[w.selected].runningCount();
         const show_cost = running > 0 and ui.drag_from == null and ui.rejected_cost == null;
-        const status_top = middle - @as(f32, if (show_cost) 10 else 4.5);
+        const status_top = if (show_cost) middle - s.caption().size - 3 else middle - 4.5;
         const status_style: TextStyle = .{ .size = 9, .color = status.color, .tracking = 1.1 };
         s.text(status.text, 232, status_top, status_style);
         if (show_cost) {
             var cost_buffer: [message_len_max]u8 = undefined;
             const cost = running * operating.per_minute;
             const cost_status = print(&cost_buffer, "Trains cost {d} a minute", .{cost});
-            s.text(cost_status, 232, middle + 4, .{ .size = 7, .color = muted, .tracking = 1 });
+            s.text(cost_status, 232, middle + 4, .{
+                .size = s.caption().size,
+                .color = muted,
+                .tracking = 1,
+            });
         }
     }
 
     fn drawControls(s: *Scene, middle: f32, touch: bool) void {
         const right = board_size[0] - 28;
-        const hint: TextStyle = .{ .size = 7, .color = muted, .tracking = 1, .@"align" = .right };
+        var hint = s.caption();
+        hint.tracking = 1;
         if (touch) {
             s.text("Drag empty land to pan * Tap Pan to drag anywhere", right, middle - 10, hint);
             s.text("Tap Move end then drag an end to replace it", right, middle + 3, hint);
@@ -1216,7 +1293,7 @@ pub const Scene = struct {
             "Tab line * 0 fit map * T add train {d} * Space pause * R restart",
             .{sim.train_price},
         );
-        s.text(controls, right, middle - 10, hint);
+        s.text(controls, right, middle - hint.size - 3, hint);
         s.text(
             "Shift-T retires train * Shift-drag moves end * Right-click removes line",
             right,

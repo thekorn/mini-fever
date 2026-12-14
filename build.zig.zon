@@ -12,12 +12,17 @@
             .url = "https://github.com/ocornut/imgui/archive/refs/tags/v1.92.8.tar.gz",
             .hash = "N-V-__8AAKBCdwB2ORnA19yAaaCihr6odBLQztrMOoCs8Q7s",
         },
+        .nanosvg = .{
+            .url = "git+https://github.com/memononen/nanosvg#239e102ec2c691f2902e20ace2ed36ee4a35cfe6",
+            .hash = "N-V-__8AAE5yBwD_bLZNt1HvBZCk6poKiYnxBFzEuwomFCsa",
+        },
     },
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
         "shaders",
+        "assets",
         "web",
     },
 }

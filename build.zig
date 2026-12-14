@@ -57,6 +57,8 @@ pub fn build(b: *std.Build) void {
     exe_mod.linkSystemLibrary("sdl3", .{});
 
     const imgui = b.dependency("imgui", .{});
+    const atlas = bakeAtlas(b, imgui);
+    exe_mod.addAnonymousImport("ui.atlas", .{ .root_source_file = atlas });
     exe_mod.addIncludePath(imgui.path(""));
     exe_mod.addCMacro("GLFW_INCLUDE_NONE", "1");
     exe_mod.addCSourceFiles(.{
@@ -73,7 +75,7 @@ pub fn build(b: *std.Build) void {
     exe_mod.addCSourceFile(.{ .file = b.path("src/imgui_bindings.cpp") });
 
     // Compile each GLSL shader to SPIR-V with glslc and embed it by name.
-    for ([_][]const u8{ "flat.vert", "flat.frag" }) |name| {
+    for ([_][]const u8{ "flat.vert", "flat.frag", "ui.vert", "ui.frag" }) |name| {
         const glslc = b.addSystemCommand(&.{ "glslc", "--target-env=vulkan1.3", "-O", "-o" });
         const spv = glslc.addOutputFileArg(b.fmt("{s}.spv", .{name}));
         glslc.addFileArg(b.path(b.fmt("shaders/{s}", .{name})));
@@ -82,6 +84,7 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{ .name = "mini-fever", .root_module = exe_mod });
     b.installArtifact(exe);
+    b.installFile("assets/OFL.txt", "share/mini-fever/OFL.txt");
 
     const client = b.addExecutable(.{
         .name = "mini-fever-debug",
@@ -114,6 +117,7 @@ pub fn build(b: *std.Build) void {
             .mode = .simple,
         },
     });
+    sim_tests.root_module.addAnonymousImport("ui.atlas", .{ .root_source_file = atlas });
     if (coverage) {
         const runtime = b.option([]const u8, "coverage-rt", "Path to zig-cov-rt.o") orelse
             @panic("Run zig-cov test to supply the coverage runtime");
@@ -187,4 +191,36 @@ pub fn build(b: *std.Build) void {
             test_step.dependOn(&run_hooks.step);
         }
     }
+}
+
+/// Only the host tool parses fonts and SVGs. Neither parser ships with the player UI.
+fn bakeAtlas(b: *std.Build, imgui: *std.Build.Dependency) std.Build.LazyPath {
+    const headers = b.addTranslateC(.{
+        .root_source_file = b.path("src/bake.h"),
+        .target = b.graph.host,
+        .optimize = .safe,
+    });
+    const tool = b.addExecutable(.{
+        .name = "bake-atlas",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bake.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+            .link_libc = true,
+            .imports = &.{.{ .name = "raster", .module = headers.createModule() }},
+        }),
+    });
+    const svg = b.dependency("nanosvg", .{});
+    for ([_]std.Build.LazyPath{ imgui.path(""), svg.path("src") }) |path| {
+        headers.addIncludePath(path);
+        tool.root_module.addIncludePath(path);
+    }
+    tool.root_module.addCSourceFile(.{ .file = b.path("src/bake.c") });
+    const run = b.addRunArtifact(tool);
+    run.addFileArg(b.path("assets/AtkinsonHyperlegible-Regular.ttf"));
+    run.addFileArg(b.path("assets/AtkinsonHyperlegible-Bold.ttf"));
+    for (std.enums.values(@import("src/atlas.zig").Icon)) |icon| {
+        run.addFileArg(b.path(b.fmt("assets/{s}.svg", .{@tagName(icon)})));
+    }
+    return run.addOutputFileArg("ui.atlas");
 }

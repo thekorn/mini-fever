@@ -69,7 +69,9 @@ Debug builds turn on the validation layers. The shell sets `VK_LAYER_PATH` so th
 - `src/Terrain.zig` generates the landscape shared by station placement and drawing. Use `World.init(seed)` to reproduce a map in tests.
 - `src/scene.zig` turns the world into colored triangles in the signal board style.
 - `src/title.zig` draws the animated title screen. `src/ui.zig` fits the design to the window and handles buttons.
-- `src/font.zig` is the stroke font used for station names and the header and footer.
+- `src/font.zig` draws the stroke lettering on line signs, water and the browser UI.
+- `src/bake.zig` uses `stb_truetype` from ImGui and NanoSVG at build time to pack the fonts and icons in `assets/` into one texture. For a new icon, add a 24 × 24 SVG and its name to `Icon` in `src/atlas.zig`. Restart the live watcher after changing assets.
+- `src/Layer.zig` measures UTF-8 text and draws textured quads. The native atlas includes the font's glyphs from Basic Latin through Latin Extended-A. Missing characters display as `?`.
 - `src/vk.zig` is the Vulkan 1.3 renderer (dynamic rendering, 4x MSAA). Each shape gets its own depth, so translucent glows blend once.
 - `src/panel.zig` owns the Developer panel’s layout, controls and Dear ImGui lifecycle. Only this panel uses ImGui. `src/c.h` and `src/imgui_bindings.cpp` expose the C++ library and its GLFW and Vulkan backends to Zig.
 - `src/main.zig` opens the GLFW window and handles input.

@@ -1,6 +1,8 @@
 const std = @import("std");
 const sim = @import("sim.zig");
 const board = @import("board.zig");
+const atlas = @import("atlas.zig");
+const Layer = @import("Layer.zig");
 const view = @import("scene.zig");
 const Vec2 = sim.Vec2;
 const Camera = view.Camera;
@@ -15,6 +17,31 @@ const bottom_bar = view.bottom_bar;
 const map_center = view.map_center;
 const amber = view.amber;
 const mint = view.mint;
+
+test "native text keeps case, kerns pairs and emits one quad per visible code point" {
+    var quads: [6 * 8]Layer.Vertex = undefined;
+    var layer: Layer = .{ .vertices = &quads, .data = atlas.embedded };
+    var drawing: Scene = .{ .vertices = &.{}, .lettering = &layer };
+    const a = drawing.textWidth("A", .{ .size = 14, .tracking = 0 });
+    const v = drawing.textWidth("V", .{ .size = 14, .tracking = 0 });
+    const pair = drawing.textWidth("AV", .{ .size = 14, .tracking = 0 });
+    try std.testing.expect(pair < a + v);
+    try std.testing.expectApproxEqAbs(pair * 2, drawing.textWidth("AV", .{
+        .size = 28,
+        .tracking = 0,
+    }), 0.001);
+
+    drawing.text("Aa éŠ?🚆", 50, 30, .{ .size = 14 });
+    try std.testing.expectEqual(6 * 6, layer.len);
+    try std.testing.expect(!std.meta.eql(quads[0].sample, quads[6].sample));
+    try std.testing.expect(!std.meta.eql(quads[12].sample, quads[24].sample));
+    try std.testing.expect(!std.meta.eql(quads[18].sample, quads[24].sample));
+    try std.testing.expectEqual(quads[24].sample, quads[30].sample);
+    drawing.text("A", 50, 30, .{ .size = 14, .@"align" = .right });
+    try std.testing.expectApproxEqAbs(quads[0].pos[0] - a, quads[36].pos[0], 0.001);
+    drawing.text("A", 50, 30, .{ .size = 14, .bold = true });
+    try std.testing.expect(!std.meta.eql(quads[0].sample, quads[42].sample));
+}
 
 test "title buttons keep the press on its original control across resizes" {
     const ui = @import("ui.zig");
@@ -140,8 +167,12 @@ test "a busy freight line fits the frame and draws later layers in front" {
     const vertices = try std.testing.allocator.alloc(Vertex, board.vertex_count_max);
     defer std.testing.allocator.free(vertices);
     const Frame = @import("Frame.zig");
+    const quads = try std.testing.allocator.alloc(Layer.Vertex, Layer.vertex_count_max);
+    defer std.testing.allocator.free(quads);
+    var layer: Layer = .{ .data = atlas.embedded, .vertices = quads };
     var input = Frame{
         .world = &world,
+        .lettering = &layer,
         .camera = .{},
         .ui = .{
             .cursor = map_center,
@@ -163,6 +194,17 @@ test "a busy freight line fits the frame and draws later layers in front" {
         depth = v.pos[2];
     }
     try std.testing.expect(depth < frame[0].pos[2]);
+    try std.testing.expect(layer.len > 12);
+    try std.testing.expectEqual(0, layer.len % 6);
+    depth = 1;
+    for (quads[0..layer.len]) |v| {
+        try std.testing.expect(v.pos[2] <= depth and v.pos[2] >= 0);
+        try std.testing.expect(v.sample[0] >= 0 and v.sample[0] < atlas.width);
+        try std.testing.expect(v.sample[1] >= 0 and v.sample[1] < atlas.height);
+        depth = v.pos[2];
+    }
+    // The last button's icon must be nearer than its flat face.
+    try std.testing.expect(depth < frame[frame.len - 1].pos[2]);
 }
 
 test "riders changing trains at a mine or the factory appear on the map" {
@@ -211,6 +253,12 @@ fn expectFrameFits(vertices: []Vertex, world: *const sim.World, ui: Ui, camera: 
     try std.testing.expect(scene.len > 0);
     try std.testing.expectEqual(0, scene.len % 3);
     try std.testing.expect(scene.len <= board.vertex_count_max - board.vertex_count_max / 8);
+    const quads = try std.testing.allocator.alloc(Layer.Vertex, Layer.vertex_count_max);
+    defer std.testing.allocator.free(quads);
+    var layer: Layer = .{ .data = atlas.embedded, .vertices = quads };
+    scene.lettering = &layer;
+    scene.drawWorld(world, ui, camera);
+    try std.testing.expect(layer.len <= quads.len - quads.len / 8);
 }
 
 const paused_ui: Ui = .{

@@ -41,6 +41,23 @@ fn train(shift: bool) input.Event {
     return .{ .command = .{ .command = .train, .shift = shift } };
 }
 
+test "header toggles only on a release over the original control" {
+    var playback = @import("ui.zig").Playback{};
+    var paused = false;
+    var muted = false;
+    const pause: sim.Vec2 = .{ 938, 28 };
+    const music: sim.Vec2 = .{ 986, 28 };
+    playback.update(&.{ left(true, pause), left(false, pause) }, music, &paused, &muted);
+    try testing.expect(paused and !muted);
+    playback.update(&.{left(true, music)}, music, &paused, &muted);
+    playback.update(&.{left(false, pause)}, pause, &paused, &muted);
+    try testing.expect(paused and !muted);
+    playback.update(&.{ left(true, music), .cancel, left(false, music) }, music, &paused, &muted);
+    try testing.expect(!muted);
+    playback.update(&.{ left(true, music), left(false, music) }, pause, &paused, &muted);
+    try testing.expect(paused and muted);
+}
+
 test "Shift+T made between frames retires a train, and plain T buys one" {
     var game: Game = undefined;
     newGame(&game);

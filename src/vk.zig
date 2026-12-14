@@ -1,4 +1,4 @@
-//! Vulkan renderer for flat 2D geometry: each frame it draws one list of colored triangles,
+//! Vulkan renderer for flat 2D geometry and a second batch of textured UI quads,
 //! with 4x multisampling for smooth edges where the device supports it. Uses Vulkan 1.3
 //! dynamic rendering.
 const std = @import("std");
@@ -8,6 +8,8 @@ const c = @import("c");
 const panel = @import("panel.zig");
 const board = @import("board.zig");
 const Vertex = board.Vertex;
+const Layer = @import("Layer.zig");
+const atlas = @import("atlas.zig");
 
 const log = std.log.scoped(.vk);
 
@@ -77,6 +79,8 @@ const Attachment = struct {
 
 const vert_spv align(4) = @embedFile("flat.vert.spv").*;
 const frag_spv align(4) = @embedFile("flat.frag.spv").*;
+const ui_vert_spv align(4) = @embedFile("ui.vert.spv").*;
+const ui_frag_spv align(4) = @embedFile("ui.frag.spv").*;
 
 /// Pipeline configuration that never changes. Only the shader modules, sample count and
 /// attachment formats are chosen at run time, in createPipeline.
@@ -105,6 +109,26 @@ const pipeline_state = struct {
         .vertexAttributeDescriptionCount = attributes.len,
         .pVertexAttributeDescriptions = &attributes,
     };
+    const ui_binding: c.VkVertexInputBindingDescription = .{
+        .stride = @sizeOf(Layer.Vertex),
+        .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX,
+    };
+    const ui_attributes = attributes ++ [_]c.VkVertexInputAttributeDescription{.{
+        .location = 2,
+        .format = c.VK_FORMAT_R32G32B32_SFLOAT,
+        .offset = @offsetOf(Layer.Vertex, "sample"),
+    }};
+    const ui_input: c.VkPipelineVertexInputStateCreateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &ui_binding,
+        .vertexAttributeDescriptionCount = ui_attributes.len,
+        .pVertexAttributeDescriptions = &ui_attributes,
+    };
+    comptime {
+        assert(@offsetOf(Layer.Vertex, "pos") == @offsetOf(Vertex, "pos"));
+        assert(@offsetOf(Layer.Vertex, "color") == @offsetOf(Vertex, "color"));
+    }
     const input_assembly: c.VkPipelineInputAssemblyStateCreateInfo = .{
         .sType = c.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = c.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
@@ -153,13 +177,20 @@ const pipeline_state = struct {
     };
 };
 
+const Buffers = extern struct {
+    flat: [board.vertex_count_max]Vertex,
+    ui: [Layer.vertex_count_max]Layer.Vertex,
+};
+
+const Counts = struct { flat: u32, ui: u32 };
+
 const Frame = struct {
     cmd: c.VkCommandBuffer = null,
     image_available: c.VkSemaphore = null,
     in_flight: c.VkFence = null,
     buffer: c.VkBuffer = null,
     memory: c.VkDeviceMemory = null,
-    mapped: [*]Vertex = undefined,
+    mapped: *Buffers = undefined,
 };
 
 fn check(result: c.VkResult) !void {
@@ -226,6 +257,12 @@ pub const Renderer = struct {
 
     layout: c.VkPipelineLayout = null,
     pipeline: c.VkPipeline = null,
+    ui_pipeline: c.VkPipeline = null,
+    texture: Attachment = .{},
+    sampler: c.VkSampler = null,
+    set_layout: c.VkDescriptorSetLayout = null,
+    descriptors: c.VkDescriptorPool = null,
+    texture_set: c.VkDescriptorSet = null,
     pool: c.VkCommandPool = null,
     frames: [frames_in_flight]Frame = @splat(.{}),
     frame: usize = 0,
@@ -246,9 +283,11 @@ pub const Renderer = struct {
         try r.pickDevice();
         try r.createDevice();
         try r.createSwapchain();
-        try r.createPipelineLayout();
-        try r.createPipeline();
         try r.createFrames();
+        try r.uploadAtlas();
+        try r.createDescriptors();
+        try r.createPipelineLayout();
+        try r.createPipelines();
         return r;
     }
 
@@ -289,7 +328,12 @@ pub const Renderer = struct {
             }
             c.vkDestroyCommandPool(dev, r.pool, null);
             c.vkDestroyPipeline(dev, r.pipeline, null);
+            c.vkDestroyPipeline(dev, r.ui_pipeline, null);
             c.vkDestroyPipelineLayout(dev, r.layout, null);
+            c.vkDestroyDescriptorPool(dev, r.descriptors, null);
+            c.vkDestroyDescriptorSetLayout(dev, r.set_layout, null);
+            c.vkDestroySampler(dev, r.sampler, null);
+            r.destroyAttachment(&r.texture);
             r.destroySwapchainResources();
             c.vkDestroySwapchainKHR(dev, r.swapchain, null);
             c.vkDestroyDevice(dev, null);
@@ -523,6 +567,7 @@ pub const Renderer = struct {
 
         if (copy) {
             r.resolved = try r.createAttachment(
+                r.extent,
                 draw_format,
                 c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | c.VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                 c.VK_IMAGE_ASPECT_COLOR_BIT,
@@ -531,12 +576,14 @@ pub const Renderer = struct {
         }
         try r.createSwapchainImages();
         r.msaa = try r.createAttachment(
+            r.extent,
             r.draw_format,
             msaa_usage,
             c.VK_IMAGE_ASPECT_COLOR_BIT,
             r.samples,
         );
         r.depth = try r.createAttachment(
+            r.extent,
             r.depth_format,
             depth_usage,
             c.VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -666,6 +713,7 @@ pub const Renderer = struct {
 
     fn createAttachment(
         r: *Renderer,
+        extent: c.VkExtent2D,
         format: c.VkFormat,
         usage: c.VkImageUsageFlags,
         aspect: c.VkImageAspectFlags,
@@ -678,7 +726,7 @@ pub const Renderer = struct {
             .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = c.VK_IMAGE_TYPE_2D,
             .format = format,
-            .extent = .{ .width = r.extent.width, .height = r.extent.height, .depth = 1 },
+            .extent = .{ .width = extent.width, .height = extent.height, .depth = 1 },
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = samples,
@@ -751,7 +799,7 @@ pub const Renderer = struct {
     /// them. Runs on an idle device.
     fn changeAttachments(r: *Renderer, previous: AttachmentSetup) !void {
         assert(!std.meta.eql(r.attachmentSetup(), previous));
-        try r.createPipeline();
+        try r.createPipelines();
         if (!r.panel_ready) return; // ensurePanel builds it for the current attachments.
         panel.setRendering(r, r.renderingInfo()) catch |err| {
             // The overlay has no pipeline now, so release it rather than leave it drawable.
@@ -793,27 +841,146 @@ pub const Renderer = struct {
         return module;
     }
 
-    /// Created once: the push constants do not depend on the swapchain.
+    /// The first frame is idle at startup, so its mapped buffer doubles as staging memory.
+    fn uploadAtlas(r: *Renderer) !void {
+        r.texture = try r.createAttachment(
+            .{ .width = atlas.width, .height = atlas.height },
+            c.VK_FORMAT_R8_UNORM,
+            c.VK_IMAGE_USAGE_SAMPLED_BIT | c.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            c.VK_IMAGE_ASPECT_COLOR_BIT,
+            c.VK_SAMPLE_COUNT_1_BIT,
+        );
+        const f = &r.frames[0];
+        const pixels = &atlas.embedded.pixels;
+        @memcpy(std.mem.asBytes(f.mapped)[0..pixels.len], pixels);
+        const cmd = f.cmd;
+        try check(c.vkBeginCommandBuffer(cmd, &.{
+            .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        }));
+        const image = r.texture.image;
+        const write = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        const to_copy = barrier(
+            image,
+            c.VK_PIPELINE_STAGE_2_NONE,
+            0,
+            copy_stage,
+            c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            c.VK_IMAGE_LAYOUT_UNDEFINED,
+            write,
+        );
+        c.vkCmdPipelineBarrier2(cmd, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &to_copy,
+        });
+        c.vkCmdCopyBufferToImage(cmd, f.buffer, image, write, 1, &.{
+            .imageSubresource = .{ .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1 },
+            .imageExtent = .{ .width = atlas.width, .height = atlas.height, .depth = 1 },
+        });
+        const to_read = barrier(
+            image,
+            copy_stage,
+            c.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            c.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            c.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            write,
+            c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        );
+        c.vkCmdPipelineBarrier2(cmd, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &to_read,
+        });
+        try check(c.vkEndCommandBuffer(cmd));
+        try check(c.vkQueueSubmit(r.queue, 1, &.{
+            .sType = c.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .commandBufferCount = 1,
+            .pCommandBuffers = &cmd,
+        }, null));
+        try check(c.vkQueueWaitIdle(r.queue));
+    }
+
+    fn createDescriptors(r: *Renderer) !void {
+        var sampler: c.VkSampler = null;
+        try check(c.vkCreateSampler(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = c.VK_FILTER_LINEAR,
+            .minFilter = c.VK_FILTER_LINEAR,
+        }, null, &sampler));
+        r.sampler = sampler;
+        const kind = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        var layout: c.VkDescriptorSetLayout = null;
+        try check(c.vkCreateDescriptorSetLayout(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = 1,
+            .pBindings = &.{
+                .descriptorType = kind,
+                .descriptorCount = 1,
+                .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            },
+        }, null, &layout));
+        r.set_layout = layout;
+        var pool: c.VkDescriptorPool = null;
+        try check(c.vkCreateDescriptorPool(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = 1,
+            .poolSizeCount = 1,
+            .pPoolSizes = &.{ .type = kind, .descriptorCount = 1 },
+        }, null, &pool));
+        r.descriptors = pool;
+        var set: c.VkDescriptorSet = null;
+        try check(c.vkAllocateDescriptorSets(r.device, &.{
+            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = pool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &layout,
+        }, &set));
+        r.texture_set = set;
+        c.vkUpdateDescriptorSets(r.device, 1, &.{
+            .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set,
+            .descriptorCount = 1,
+            .descriptorType = kind,
+            .pImageInfo = &.{
+                .sampler = sampler,
+                .imageView = r.texture.view,
+                .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            },
+        }, 0, null);
+    }
+
+    /// Both pipelines share the same projection and layout across resizes.
     fn createPipelineLayout(r: *Renderer) !void {
         assert(r.layout == null);
         var layout: c.VkPipelineLayout = null;
         try check(c.vkCreatePipelineLayout(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = 1,
+            .pSetLayouts = &r.set_layout,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &pipeline_state.push_range,
         }, null, &layout));
         r.layout = layout;
     }
 
-    /// Builds the pipeline for the current attachment formats and sample count, replacing
-    /// the previous one only once the new one exists.
-    fn createPipeline(r: *Renderer) !void {
+    fn createPipelines(r: *Renderer) !void {
+        const flat = try r.createPipeline(false);
+        errdefer c.vkDestroyPipeline(r.device, flat, null);
+        const ui = try r.createPipeline(true);
+        c.vkDestroyPipeline(r.device, r.pipeline, null);
+        c.vkDestroyPipeline(r.device, r.ui_pipeline, null);
+        r.pipeline = flat;
+        r.ui_pipeline = ui;
+    }
+
+    fn createPipeline(r: *Renderer, comptime textured: bool) !c.VkPipeline {
         assert(r.layout != null);
         assert(r.depth_format != c.VK_FORMAT_UNDEFINED);
         assert(r.samples != 0);
-        const vert = try r.createShader(&vert_spv);
+        const vert = try r.createShader(if (textured) &ui_vert_spv else &vert_spv);
         defer c.vkDestroyShaderModule(r.device, vert, null);
-        const frag = try r.createShader(&frag_spv);
+        const frag = try r.createShader(if (textured) &ui_frag_spv else &frag_spv);
         defer c.vkDestroyShaderModule(r.device, frag, null);
         const stages = [_]c.VkPipelineShaderStageCreateInfo{ .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -827,13 +994,17 @@ pub const Renderer = struct {
             .pName = "main",
         } };
         const rendering = r.renderingInfo();
+        // Flat geometry can hide labels. Glyph padding must never occlude adjacent glyphs.
+        var depth = pipeline_state.depth_stencil;
+        if (textured) depth.depthWriteEnable = c.VK_FALSE;
+        const input = if (textured) &pipeline_state.ui_input else &pipeline_state.vertex_input;
         var pipeline: c.VkPipeline = null;
         try check(c.vkCreateGraphicsPipelines(r.device, null, 1, &.{
             .sType = c.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &rendering,
             .stageCount = stages.len,
             .pStages = &stages,
-            .pVertexInputState = &pipeline_state.vertex_input,
+            .pVertexInputState = input,
             .pInputAssemblyState = &pipeline_state.input_assembly,
             .pViewportState = &pipeline_state.viewport,
             .pRasterizationState = &pipeline_state.rasterization,
@@ -841,13 +1012,12 @@ pub const Renderer = struct {
                 .sType = c.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                 .rasterizationSamples = r.samples,
             },
-            .pDepthStencilState = &pipeline_state.depth_stencil,
+            .pDepthStencilState = &depth,
             .pColorBlendState = &pipeline_state.color_blend,
             .pDynamicState = &pipeline_state.dynamic,
             .layout = r.layout,
         }, null, &pipeline));
-        c.vkDestroyPipeline(r.device, r.pipeline, null);
-        r.pipeline = pipeline;
+        return pipeline;
     }
 
     fn createFrames(r: *Renderer) !void {
@@ -883,8 +1053,8 @@ pub const Renderer = struct {
         var buffer: c.VkBuffer = null;
         try check(c.vkCreateBuffer(r.device, &.{
             .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = board.vertex_count_max * @sizeOf(Vertex),
-            .usage = c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            .size = @sizeOf(Buffers),
+            .usage = c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | c.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
         }, null, &buffer));
         f.buffer = buffer;
@@ -904,11 +1074,13 @@ pub const Renderer = struct {
     pub fn draw(
         r: *Renderer,
         vertices: []const Vertex,
+        ui: []const Layer.Vertex,
         world_size: [2]f32,
         clear: [4]f32,
     ) !void {
         // Callers fill a buffer of the shared budget, so more would be a programming error.
         assert(vertices.len <= board.vertex_count_max);
+        assert(ui.len <= Layer.vertex_count_max);
         var fb_w: c_int = 0;
         var fb_h: c_int = 0;
         c.glfwGetFramebufferSize(r.window, &fb_w, &fb_h);
@@ -921,9 +1093,10 @@ pub const Renderer = struct {
         const image_index = try r.acquire(f) orelse return r.recreateSwapchain();
         try check(c.vkResetFences(r.device, 1, &f.in_flight));
 
-        @memcpy(f.mapped[0..vertices.len], vertices);
-        const vertex_count: u32 = @intCast(vertices.len);
-        try r.record(f, image_index, vertex_count, world_size, clear);
+        @memcpy(f.mapped.flat[0..vertices.len], vertices);
+        @memcpy(f.mapped.ui[0..ui.len], ui);
+        const counts: Counts = .{ .flat = @intCast(vertices.len), .ui = @intCast(ui.len) };
+        try r.record(f, image_index, counts, world_size, clear);
         try r.submit(f, image_index);
         try r.present(image_index);
         r.frame = (r.frame + 1) % frames_in_flight;
@@ -950,7 +1123,7 @@ pub const Renderer = struct {
         r: *Renderer,
         f: *const Frame,
         image_index: u32,
-        vertex_count: u32,
+        counts: Counts,
         world_size: [2]f32,
         clear: [4]f32,
     ) !void {
@@ -962,7 +1135,7 @@ pub const Renderer = struct {
         }));
         r.recordToAttachment(cmd, image_index);
         r.recordBeginRendering(cmd, image_index, clear);
-        r.recordGeometry(cmd, f.buffer, vertex_count, world_size);
+        r.recordGeometry(cmd, f.buffer, counts, world_size);
         if (r.panel_ready) c.guiVulkanRenderDrawData(cmd);
         c.vkCmdEndRendering(cmd);
 
@@ -1123,7 +1296,7 @@ pub const Renderer = struct {
         r: *const Renderer,
         cmd: c.VkCommandBuffer,
         buffer: c.VkBuffer,
-        vertex_count: u32,
+        counts: Counts,
         world_size: [2]f32,
     ) void {
         const w: f32 = @floatFromInt(r.extent.width);
@@ -1156,7 +1329,14 @@ pub const Renderer = struct {
         c.vkCmdPushConstants(cmd, r.layout, stage, 0, @sizeOf(@TypeOf(push)), &push);
         const offset: c.VkDeviceSize = 0;
         c.vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &offset);
-        c.vkCmdDraw(cmd, vertex_count, 1, 0, 0);
+        c.vkCmdDraw(cmd, counts.flat, 1, 0, 0);
+        if (counts.ui == 0) return;
+        const graphics = c.VK_PIPELINE_BIND_POINT_GRAPHICS;
+        c.vkCmdBindPipeline(cmd, graphics, r.ui_pipeline);
+        c.vkCmdBindDescriptorSets(cmd, graphics, r.layout, 0, 1, &r.texture_set, 0, null);
+        const ui_offset: c.VkDeviceSize = @offsetOf(Buffers, "ui");
+        c.vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &ui_offset);
+        c.vkCmdDraw(cmd, counts.ui, 1, 0, 0);
     }
 
     fn submit(r: *Renderer, f: *const Frame, image_index: u32) !void {

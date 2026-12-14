@@ -17,7 +17,9 @@ The **game** decides what an action means and what the result looks like:
 - [World](../src/sim.zig) creates a region from a seed using [terrain generation](../src/Terrain.zig). It owns stations, passenger queues, services, trains and the balance. Each service groups its line and trains. Each train carries its own [running cost](../src/operating.zig). The [industrial economy](../src/Economy.zig) tracks production at the mine and factory. [Town lights](../src/Light.zig) affect both passenger demand and the glow around stations.
 - [Scene.drawWorld](../src/scene.zig) reads a `*const World` and combines it with the camera and UI. It draws the landscape, route, stations and trains, then places overlays and [lettering](../src/font.zig). It can show a proposed track without adding it to a service.
 
-The **renderer** only needs the resulting geometry. [board.zig](../src/board.zig) defines the shared `Vertex`: three floats for position including depth, then four for color including alpha. A route, a train and a letter all reach the graphics API as triangles. Change the route's glow in the scene; change its price in the simulation. Neither change requires a new shader.
+The **renderer** only needs the resulting geometry and the native app's embedded texture. [board.zig](../src/board.zig) defines the shared `Vertex`: three floats for position including depth, then four for color including alpha. A route, a train and a letter all reach the graphics API as triangles.
+
+On desktop, the [UI layer](../src/Layer.zig) adds texture coordinates for fonts and icons. Vulkan draws these triangles in a second batch before the Developer panel. They test against the board's depth so a train can cover a label, but leave depth untouched so transparent corners never hide the next letter.
 
 ## From Pine End to Highmoor
 

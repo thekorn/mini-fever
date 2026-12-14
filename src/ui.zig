@@ -1,6 +1,7 @@
 //! Immediate controls in centered design coordinates. Only the press owner survives a frame.
 const std = @import("std");
-const font = @import("font.zig");
+const input = @import("input.zig");
+const atlas = @import("atlas.zig");
 const scene = @import("scene.zig");
 const sim = @import("sim.zig");
 const Vec2 = sim.Vec2;
@@ -67,8 +68,8 @@ pub const Ui = struct {
         const face = center + Vec2{ 0, if (hot and mine and u.edge != .released) 4 else 0 };
         s.roundRect(center + Vec2{ 0, 6 }, .{ 1, 0 }, half[0], half[1], 14, b.ink);
         s.roundRect(face, .{ 1, 0 }, half[0], half[1], 14, if (hot) b.hover else b.face);
-        const width = font.measure(b.label, 0.7);
-        const cap = @min(15, (b.area.size[0] - 84) * font.cap_height / width);
+        const width = s.textWidth(b.label, .{ .size = 1, .bold = true, .tracking = 0.7 });
+        const cap = @min(15, (b.area.size[0] - 84) / width);
         s.text(b.label, face[0] - 18, face[1] - cap / 2, .{
             .size = cap,
             .color = b.ink,
@@ -80,5 +81,74 @@ pub const Ui = struct {
         s.polyline(&.{ tip - Vec2{ 22, 0 }, tip }, 3.5, b.ink);
         s.polyline(&.{ tip - Vec2{ 9, 9 }, tip, tip + Vec2{ -9, 9 } }, 3.5, b.ink);
         return mine and over and u.edge == .released;
+    }
+};
+
+/// Header presses cannot start a map gesture. Still let the map see every release so
+/// a drag that ends over a button is cancelled, never turned into a click.
+pub const Playback = struct {
+    active: ?Control = null,
+    hot: ?Control = null,
+
+    const Control = enum { pause, music };
+    const areas = std.EnumArray(Control, Rect).init(.{
+        .pause = .{ .min = .{ 918, 8 }, .size = .{ 40, 40 } },
+        .music = .{ .min = .{ 966, 8 }, .size = .{ 40, 40 } },
+    });
+
+    fn hit(p: Vec2) ?Control {
+        for (std.enums.values(Control)) |id| {
+            if (areas.get(id).contains(p)) return id;
+        }
+        return null;
+    }
+
+    pub fn update(
+        u: *Playback,
+        events: []const input.Event,
+        pointer: Vec2,
+        paused: *bool,
+        muted: *bool,
+    ) void {
+        for (events) |event| switch (event) {
+            .cancel => u.active = null,
+            .command => {},
+            .button => |edge| {
+                if (edge.button != .left) continue;
+                const over = hit(edge.position);
+                if (edge.down) {
+                    u.active = over;
+                } else {
+                    if (u.active) |id| {
+                        if (id == over) switch (id) {
+                            .pause => paused.* = !paused.*,
+                            .music => muted.* = !muted.*,
+                        };
+                    }
+                    u.active = null;
+                }
+            },
+        };
+        u.hot = hit(pointer);
+        if (u.active != null and u.active != u.hot) u.hot = null;
+    }
+
+    pub fn draw(u: Playback, s: *scene.Scene, paused: bool, muted: bool) void {
+        for (std.enums.values(Control)) |id| {
+            const center = areas.get(id).center();
+            const hot = u.hot == id;
+            const pressed = hot and u.active == id;
+            const face = if (hot) scene.rgb(0x31566A) else scene.rgb(0x203449);
+            const icon: atlas.Icon = switch (id) {
+                .pause => if (paused) .play else .pause,
+                .music => if (muted) .muted else .speaker,
+            };
+            const ink = switch (icon) {
+                .play, .muted => scene.amber,
+                .pause, .speaker => scene.rgb(0xEDF6FF),
+            };
+            s.roundRect(center, .{ 1, 0 }, 20, 20, 10, if (pressed) ink else face);
+            s.icon(icon, center, 24, if (pressed) scene.background else ink);
+        }
     }
 };

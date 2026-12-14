@@ -14,8 +14,8 @@ cleanup() {
 trap cleanup EXIT
 
 host_sources() {
-    local files=(build.zig build.zig.zon shaders/*)
-    for file in src/*.zig src/*.cpp src/*.h; do
+    local files=(build.zig build.zig.zon shaders/* assets/*)
+    for file in src/*.zig src/*.cpp src/*.c src/*.h; do
         case $file in
             src/scene.zig|src/font.zig|src/*_test.zig|src/tests.zig|src/test_runner.zig) continue ;;
         esac

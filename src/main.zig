@@ -8,6 +8,7 @@ const scene = @import("scene.zig");
 const board_view = @import("board.zig");
 const FixedStep = @import("FixedStep.zig");
 const Frame = @import("Frame.zig");
+const Layer = @import("Layer.zig");
 const Live = @import("Live.zig");
 const vk = @import("vk.zig");
 const Renderer = vk.Renderer;
@@ -22,6 +23,7 @@ const input = @import("input.zig");
 
 var player = @import("Player.zig"){};
 var vertex_storage: [board_view.vertex_count_max]scene.Vertex = undefined;
+var ui_storage: [Layer.vertex_count_max]Layer.Vertex = undefined;
 /// Wheel steps the scroll callback collected since a frame last took them.
 var scroll_steps: f32 = 0;
 /// Button and command key edges the callbacks recorded since a frame last took them.
@@ -171,6 +173,7 @@ fn run(native: Native, game: *Game) !void {
     var playing = false;
     var score_shown: ?Score = null;
     var title_ui = ui.Ui{};
+    var playback = ui.Playback{};
     var last_time_s = c.glfwGetTime();
 
     while (!quitting.load(.monotonic) and c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
@@ -191,6 +194,7 @@ fn run(native: Native, game: *Game) !void {
             queue.clear();
             game.cancel();
             title_ui.active = null;
+            playback = .{};
             scroll_steps = 0;
             if (playing) advance(window, game, &score_shown, dt_s);
             c.glfwWaitEventsTimeout(hidden_wait_s_max);
@@ -201,7 +205,7 @@ fn run(native: Native, game: *Game) !void {
             c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         }
         if (playing) {
-            try playFrame(native, game, &score_shown, .{ .now_s = now_s, .dt_s = dt_s });
+            try playFrame(native, game, &playback, &score_shown, .{ .now_s = now_s, .dt_s = dt_s });
         } else {
             scroll_steps = 0;
             playing = try drawTitle(window, native.renderer, &title_ui, native.hand_cursor, .{
@@ -238,6 +242,7 @@ fn takeTitleEdge(game: *Game, title_ui: *ui.Ui) ?input.ButtonEdge {
 fn playFrame(
     native: Native,
     game: *Game,
+    playback: *ui.Playback,
     score_shown: *?Score,
     time: struct { now_s: f64, dt_s: f64 },
 ) !void {
@@ -254,9 +259,14 @@ fn playFrame(
             .cancel, .command => {},
         }
     }
+    const board_pointer = fit.toBoard(pointer.position);
+    playback.update(events, board_pointer, &game.paused, &native.music.muted);
+    if (!panel_captured) {
+        c.glfwSetCursor(native.window, if (playback.hot != null) native.hand_cursor else null);
+    }
     const pointing = game.applyInput(.{
         .events = events,
-        .pointer = fit.toBoard(pointer.position),
+        .pointer = board_pointer,
         .panel_captured = panel_captured,
         .scroll_steps = scroll_steps,
         .now_s = time.now_s,
@@ -269,14 +279,23 @@ fn playFrame(
 
     // Drawing.
     if (native.live.dir.len != 0) native.live.poll();
+    var lettering = Layer{ .data = @import("atlas.zig").embedded, .vertices = &ui_storage };
     var view = Frame{
         .world = &game.world,
         .camera = game.camera,
         .ui = game.overlay(pointing),
         .vertices = &vertex_storage,
+        .lettering = &lettering,
+        .playback = playback.*,
+        .muted = native.music.muted,
     };
     const vertex_count = native.live.draw(&view);
-    try native.renderer.draw(vertex_storage[0..vertex_count], scene.board_size, view.background);
+    try native.renderer.draw(
+        vertex_storage[0..vertex_count],
+        ui_storage[0..lettering.len],
+        scene.board_size,
+        view.background,
+    );
 }
 
 /// Steps the simulation unless paused and keeps the score in the window title current.
@@ -329,11 +348,12 @@ fn drawTitle(
         position = left.position;
         edge = if (left.down) .pressed else .released;
     }
-    var drawing = scene.Scene{ .vertices = &vertex_storage };
+    var lettering = Layer{ .data = @import("atlas.zig").embedded, .vertices = &ui_storage };
+    var drawing = scene.Scene{ .vertices = &vertex_storage, .lettering = &lettering };
     const size = title_ui.begin(&drawing, pointer.window_size, title.design, position, edge);
     const playing = title.draw(&drawing, title_ui, size, @floatCast(frame.now_s));
     c.glfwSetCursor(window, if (title_ui.hand and !playing) hand_cursor else null);
-    try renderer.draw(drawing.items(), size, title.background);
+    try renderer.draw(drawing.items(), ui_storage[0..lettering.len], size, title.background);
     return playing;
 }
 
