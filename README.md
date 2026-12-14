@@ -19,6 +19,7 @@ zig build run
 - [Run in a browser (experimental)](docs/browser.md)
 - [Development setup and Vulkan drivers](docs/development.md)
 - [Hot reload](docs/development.md#hot-reload-on-linux-and-macos), [tests and coverage](docs/development.md#simulation-tests-and-coverage), [code layout](docs/development.md#code-layout)
+- [End-to-end gameplay tests](docs/development.md#end-to-end-gameplay-tests) with an optional OpenAI Decisions run
 - [Live debugging](docs/debugging.md) and [connecting an agent with MCP](docs/debugging.md#connect-an-agent-with-mcp)
 - [Game engine architecture](docs/architecture.md)
 

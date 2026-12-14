@@ -1,0 +1,41 @@
+name: Gameplay
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      decisions:
+        description: Let OpenAI choose and check the route (two board images)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1, reads build.zig.zon
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-dependency-glob: tools/test_gameplay.py
+      - run: zig build web
+      - name: Play the fixed route
+        if: ${{ !inputs.decisions }}
+        run: uv run tools/test_gameplay.py
+      - name: Play with OpenAI Decisions
+        if: github.event_name == 'workflow_dispatch' && inputs.decisions
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: uv run tools/test_gameplay.py --decisions
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gameplay
+          path: zig-out/gameplay/*.png
+          if-no-files-found: ignore

@@ -57,6 +57,23 @@ Open `coverage.html` in the repository root to see which lines the tests hit. [z
 
 For a terminal summary in either development shell, run `zig-cov test --include=src/ --exclude=_test.zig --exclude=src/tests.zig`.
 
+## End-to-end gameplay tests
+
+With [uv](https://docs.astral.sh/uv/) and Chrome installed, run from the repository root in the development shell. Set `CHROME_PATH` if you use a different Chromium executable.
+
+```sh
+zig build web
+uv run tools/test_gameplay.py
+```
+
+Playwright starts a private web server and opens the game in headless Chrome. It clicks **Start Game**, pauses, drags between towns, resumes and waits up to 45 seconds for the tab title to count a passenger delivery. It then retires and replaces the train and checks that restarting clears the line and score while keeping the game paused.
+
+The default run connects Pine End to Millbank and needs no API key. Pass `--route pine-high` or `--route mill-high` to try the other pairs. The test fixes the map seed at 1. If station placement changes, check the opening screenshot against the station centers in `tools/test_gameplay.py`.
+
+To try [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions), set `OPENAI_API_KEY` in your environment and run `uv run tools/test_gameplay.py --decisions`. This sends at most two board screenshots to `gpt-6-luna`, with no retries. The first request picks a short route. The second reads the track from the delivery screenshot without seeing the first answer. A mismatch fails the visual check. The test prints token usage and a command to replay the chosen route without OpenAI.
+
+The **Gameplay** workflow runs the fixed route on pull requests and pushes to `main`. For a paid run, configure `OPENAI_API_KEY` as a GitHub Actions secret and select the Decisions option under **Run workflow**. Find screenshots in the `gameplay` artifact or locally in `zig-out/gameplay/`.
+
 ## Vulkan drivers
 
 On Linux the shell adds mesa's lavapipe software driver next to your system's GPU drivers, so Vulkan works even on machines without a GPU. On a headless box, run the game under a virtual display with `xvfb-run -a zig build run`. Run `vulkaninfo --summary` to see which devices the loader finds. On macOS the shell uses MoltenVK.
