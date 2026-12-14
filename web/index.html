@@ -18,6 +18,8 @@
     button:disabled { opacity: .5; cursor: default; }
     button:active:enabled { background: #36536b; }
     button[aria-pressed=true] { background: var(--accent, #85efd0); color: #091828; }
+    button svg { display: block; margin: auto; width: 24px; height: 24px; fill: currentColor; pointer-events: none; }
+    button:not(.alternate) .on-toggle, button.alternate .initial { display: none; }
     #start { position: absolute; background: transparent; padding: 0; border: 0; min-width: 0; min-height: 0; }
     header, footer, section { display: flex; gap: 8px; align-items: center; justify-content: center; }
     header, footer { width: min(100% - 24px, max(840px, var(--board))); padding: 10px 0; }
@@ -53,7 +55,12 @@
 <button id="start" hidden aria-label="Start Game"></button>
 <header>
     <section hidden id="session" aria-label="Game">
-        <button id="pause">Pause</button>
+        <button id="pause" aria-label="Pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="initial" d="M5 4h5v16H5zM14 4h5v16h-5z"/>
+                <path class="on-toggle" d="M6 3v18l14-9z"/>
+            </svg>
+        </button>
         <button id="restart">Restart</button>
     </section>
     <section hidden id="map" aria-label="Map">
@@ -62,7 +69,15 @@
         <button id="fit">Fit map</button>
         <button id="in" aria-label="Zoom in">+</button>
     </section>
-    <button hidden id="music">Mute music</button>
+    <button hidden id="music" aria-label="Mute music">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 8h4l6-5v18l-6-5H2z"/>
+            <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path class="initial" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.2 9.2 0 0 1 0 13"/>
+                <path class="on-toggle" d="m16 9 6 6m0-6-6 6"/>
+            </g>
+        </svg>
+    </button>
 </header>
 <canvas hidden class="title" aria-hidden="true" aria-label="Railway map. Drag between stations to build a line. Drag empty land to pan, scroll to zoom, or press 0 to fit the map."></canvas>
 <footer hidden>

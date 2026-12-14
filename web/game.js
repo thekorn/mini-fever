@@ -90,7 +90,8 @@ async function startMusic(game) {
         music.onclick = () => {
             const mute = volume.gain.value !== 0;
             volume.gain.value = mute ? 0 : game.musicGain();
-            music.textContent = mute ? 'Unmute music' : 'Mute music';
+            music.classList.toggle('alternate', mute);
+            music.ariaLabel = mute ? 'Unmute music' : 'Mute music';
             resume();
         };
     } catch (error) {
@@ -166,7 +167,9 @@ function play(game, draw) {
     byId('add').textContent = `Add train · ${game.trainPrice()}`;
     let tool = null;
     function refresh() {
-        byId('pause').textContent = game.paused() ? 'Resume' : 'Pause';
+        const paused = game.paused();
+        byId('pause').classList.toggle('alternate', paused);
+        byId('pause').ariaLabel = paused ? 'Resume' : 'Pause';
         byId('timber').ariaPressed = game.selectedLine() === 0;
         byId('tide').ariaPressed = game.selectedLine() === 1;
         byId('pan').ariaPressed = tool === 'pan';
